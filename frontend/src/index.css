@@ -1,0 +1,246 @@
+/* ============================================================
+   Фирменный стиль: БЕЛЫЙ / СИНИЙ / КРАСНЫЙ.
+   Правила (по замечаниям пользователя, 13.07.2026):
+   - объекты НЕ перемещаются при наведении — только цвет/тень/рамка;
+   - никакого размытия (backdrop-filter) и осветляющих вуалей;
+   - шкала плавности (задана пользователем):
+       мелкие элементы (кнопки, ссылки, теги, иконки)  — 180ms;
+       средние (поля форм, выпадающие списки, строки)   — 250ms;
+       крупные (карточки, контейнеры, блоки)            — 350ms.
+   Селекторы с префиксом body — чтобы перебить стили Ant Design,
+   которые подключаются позже наших.
+   ============================================================ */
+
+:root {
+  --brand-blue: #1e56c8;
+  --brand-blue-dark: #123f9b;
+  --brand-red: #e03a4e;
+  --ink: #17233a;
+  --line: #e4eaf4;
+  --ease: cubic-bezier(0.25, 0.46, 0.45, 0.94); /* мягкий ease-out */
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  background: #f4f6fb;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ================= ПЛАВНОСТЬ (три яруса скорости) ================= */
+
+/* Мелкие элементы — 180ms: живой мгновенный отклик */
+body .ant-btn,
+body a,
+body .ant-tag,
+body .ant-steps-item-icon,
+body .ant-pagination-item,
+body .ant-checkbox-inner,
+body .ant-radio-inner {
+  transition: background 180ms var(--ease),
+              background-color 180ms var(--ease),
+              border-color 180ms var(--ease),
+              color 180ms var(--ease),
+              box-shadow 180ms var(--ease) !important;
+}
+
+/* Средние элементы — 250ms: поля, списки, строки таблиц, вкладки */
+body .ant-input,
+body .ant-input-affix-wrapper,
+body .ant-select .ant-select-selector,
+body .ant-picker,
+body .ant-upload,
+body .ant-tabs-tab,
+body .ant-table-tbody > tr,
+body .ant-table-tbody > tr > td,
+body .ant-dropdown-menu-item,
+body .ant-select-item {
+  transition: background 250ms var(--ease),
+              background-color 250ms var(--ease),
+              border-color 250ms var(--ease),
+              color 250ms var(--ease),
+              box-shadow 250ms var(--ease) !important;
+}
+
+/* Крупные блоки — 350ms: карточки, контейнеры, баннеры */
+body .ant-card,
+body .stage-banner,
+body .brand-badge,
+body .ant-modal-content {
+  transition: background 350ms var(--ease),
+              border-color 350ms var(--ease),
+              box-shadow 350ms var(--ease) !important;
+}
+
+/* ================= ШАПКА ================= */
+.app-header {
+  position: sticky !important;
+  top: 0;
+  z-index: 100;
+  background: #ffffff !important;
+  border-bottom: 1px solid var(--line);
+}
+.app-header::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--brand-blue) 0%, var(--brand-red) 100%);
+}
+
+/* ================= ЛОГОТИП (не менять — нравится пользователю) ================= */
+.brand-badge {
+  width: 38px; height: 38px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, var(--brand-blue) 0%, var(--brand-blue-dark) 55%, var(--brand-red) 100%);
+  color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 19px;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(30, 86, 200, 0.22);
+}
+.brand-wrap:hover .brand-badge {
+  box-shadow: 0 4px 14px rgba(224, 58, 78, 0.28);
+}
+
+/* ================= ЗАГОЛОВКИ СТРАНИЦ ================= */
+.page-title {
+  position: relative;
+  padding-bottom: 8px !important;
+}
+.page-title::after {
+  content: '';
+  position: absolute;
+  left: 0; bottom: 0;
+  width: 64px; height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--brand-blue) 0%, var(--brand-red) 100%);
+}
+
+/* ================= КАРТОЧКИ ================= */
+.ant-card {
+  border: 1px solid var(--line) !important;
+  box-shadow: 0 1px 3px rgba(18, 63, 155, 0.05);
+}
+.ant-card:hover {
+  border-color: #c9d8f2 !important;
+  box-shadow: 0 6px 22px rgba(18, 63, 155, 0.10);
+}
+.ant-card .ant-card-head {
+  border-bottom: 1px solid transparent;
+  border-image: linear-gradient(90deg, rgba(30, 86, 200, 0.35), rgba(224, 58, 78, 0.35)) 1;
+}
+
+/* ================= КНОПКИ ================= */
+.ant-btn-primary:not(:disabled):hover { box-shadow: 0 4px 12px rgba(30, 86, 200, 0.28); }
+.ant-btn-dangerous:not(:disabled):hover { box-shadow: 0 4px 12px rgba(224, 58, 78, 0.28); }
+
+/* ================= ТАБЛИЦЫ ================= */
+.ant-table-tbody > tr:hover > td:first-child {
+  box-shadow: inset 3px 0 0 var(--brand-red);
+}
+
+/* ================= СТРАНИЦА ВХОДА ================= */
+.login-bg {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(900px 480px at 85% -5%, rgba(30, 86, 200, 0.13) 0%, transparent 60%),
+    radial-gradient(760px 460px at -5% 105%, rgba(224, 58, 78, 0.13) 0%, transparent 55%),
+    radial-gradient(rgba(30, 86, 200, 0.08) 1px, transparent 1px) 0 0 / 26px 26px,
+    #f5f7fc;
+  padding: 24px;
+}
+.login-card {
+  width: 400px;
+  border-top: 3px solid transparent !important;
+  border-image: linear-gradient(90deg, var(--brand-blue), var(--brand-red)) 1;
+  box-shadow: 0 10px 40px rgba(18, 63, 155, 0.12) !important;
+  animation: gentleFade 0.7s ease both; /* только прозрачность — ничего не едет */
+}
+
+@keyframes gentleFade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* Уважение к пользователям, отключившим анимации.
+   Глушим только НАШИ эффекты — глобальный запрет ломал календарь дат. */
+@media (prefers-reduced-motion: reduce) {
+  .login-card { animation: none !important; }
+}
+
+/* ================= ФОНОВЫЕ SVG-СЦЕНЫ ================= */
+.scene-bg {
+  position: fixed;
+  top: 64px; /* под шапкой */
+  left: 0; right: 0; bottom: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+.scene-bg svg { width: 100%; height: 100%; display: block; }
+.scene-fg { position: relative; z-index: 1; }
+
+/* Красный проблесковый огонёк на носу самолёта (сцена создания заявки).
+   Плавно и медленно тухнет ~3 с, гаснет на ~1 с, затем плавно появляется ~1.5 с.
+   Полный цикл 5.5 с. Гало-круг даёт лёгкое свечение-тень. */
+@keyframes navLightPulse {
+  0%     { transform: scale(1); opacity: 1; }   /* полный размер — начинает медленно тухнуть */
+  54.55% { transform: scale(0); opacity: 0; }   /* через 3 с полностью погас */
+  72.73% { transform: scale(0); opacity: 0; }   /* 1 с не виден */
+  100%   { transform: scale(1); opacity: 1; }   /* за 1.5 с плавно вырастает обратно */
+}
+.nav-light {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: navLightPulse 5.5s ease-in-out infinite;
+  filter: drop-shadow(0 0 2px rgba(224, 58, 78, 0.75)); /* чуть-чуть тени/свечения */
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-light { animation: none; } /* глушим только свой класс, не глобально */
+}
+
+.stage-banner {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: #fff;
+  line-height: 0;
+}
+.stage-banner svg { width: 100%; height: 150px; display: block; }
+
+/* ---------- Всплывающие уведомления: жёстко без анимаций и сдвигов (чёткость на RDP) ---------- */
+body .ant-message-notice-wrapper,
+body .ant-message-notice {
+  animation: none !important;
+  transform: none !important;
+  transition: none !important;
+}
+body .ant-message .ant-message-notice-content {
+  font-size: 14px;
+  border: 1px solid var(--line);
+  box-shadow: 0 4px 18px rgba(16, 40, 80, 0.16);
+}
+
+/* ---------- Светлый «уютный» текст поверх тёмных фоновых сцен ---------- */
+/* Заголовок «Заявка №…» — тёплый кремовый, с мягкой тенью для читаемости */
+body .scene-dark h3.page-title {
+  color: #fff3dd !important;
+  text-shadow: 0 1px 10px rgba(10, 18, 40, 0.55);
+}
+/* Вкладки «Письма ( )» / «Журнал действий ( )» */
+body .scene-dark .ant-tabs-tab .ant-tabs-tab-btn {
+  color: rgba(255, 236, 205, 0.82) !important;
+  text-shadow: 0 1px 8px rgba(10, 18, 40, 0.5);
+}
+body .scene-dark .ant-tabs-tab:hover .ant-tabs-tab-btn {
+  color: #ffe9c9 !important;
+}
+body .scene-dark .ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: #ffd98a !important;
+}
+body .scene-dark .ant-tabs-ink-bar { background: #ffd98a !important; }
+body .scene-dark .ant-tabs-nav::before { border-bottom-color: rgba(255, 236, 205, 0.25) !important; }

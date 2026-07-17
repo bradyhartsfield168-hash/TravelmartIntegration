@@ -1,0 +1,309 @@
+"""Заявки: создание (ручной ввод), список, карточка, действия («кнопки»)."""
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session
+
+from app.core.security import get_current_user
+from app.models.db import get_db
+from app.models.models import Request, Decision, Stage, User, Role, AuditLog, Notification
+from app.schemas.schemas import (
+    RequestCreateIn, RequestOut, RequestDetailOut, DecisionOut, TimelineStep, ActionIn,
+)
+from app.services.audit import log_action
+from app.services.notify import notify_stage, ROLE_EMAILS, ROLE_TITLES
+from app.services.workflow import perform_action, ALLOWED_ACTIONS, ACTION_TITLES, STAGE_ROLES
+
+router = APIRouter(prefix="/api/requests", tags=["Заявки"])
+
+
+def _request_out(req: Request) -> dict:
+    return {
+        "id": req.id, "external_id": req.external_id,
+        "employee_name": req.employee_name, "employee_email": req.employee_email,
+        "employee_phone": req.employee_phone,
+        "destination_city": req.destination_city, "destination_country": req.destination_country,
+        "date_start": req.date_start, "date_end": req.date_end,
+        "budget": req.budget, "payer": req.payer, "route_info": req.route_info,
+        "trip_type": req.trip_type, "purpose": req.purpose,
+        "stage": req.stage, "stage_title": Stage.TITLES.get(req.stage, req.stage),
+        "status": req.status, "returned_by_director": req.returned_by_director,
+        "notify_overrides": req.notify_overrides,
+        "employee_id": req.employee_id,
+        "dept_head_name": req.dept_head_name, "dept_head_email": req.dept_head_email,
+        "trip_composition": req.trip_composition,
+        "transport_type": req.transport_type, "transport_class": req.transport_class,
+        "transport_cost": req.transport_cost, "accommodation_cost": req.accommodation_cost,
+        "over_limit_comment": req.over_limit_comment, "limit_result": req.limit_result,
+        "created_at": req.created_at, "updated_at": req.updated_at,
+    }
+
+
+def _timeline(req: Request) -> list[TimelineStep]:
+    """Собирает «ход согласования»: по каждому этапу — что с ним происходит."""
+    last_by_stage: dict[str, Decision] = {}
+    for d in req.decisions:
+        last_by_stage[d.stage] = d  # последнее решение по этапу
+
+    state_by_decision = {
+        Decision.APPROVED: "согласовано",
+        Decision.REJECTED: "отказано",
+        Decision.RETURNED: "возвращено директором",
+        Decision.TICKETS_ISSUED: "командировка оформлена",
+        Decision.CLOSED: "закрыто",
+        Decision.VERIFIED: "проверено, передано в 1С/СБИС",
+    }
+
+    steps: list[TimelineStep] = []
+    reached_current = False
+    for stage in [Stage.DEPT_HEAD_REVIEW, Stage.DIRECTOR_REVIEW, Stage.OFFICE_MANAGER,
+                  Stage.HR_PROCESSING, Stage.SBIS_SIGNING]:
+        d = last_by_stage.get(stage)
+        if req.stage == stage and req.stage not in (Stage.CLOSED, Stage.REJECTED, Stage.SBIS_SIGNING):
+            state = "текущий"
+            reached_current = True
+            # если заявка вернулась от директора — на текущем этапе покажем пометку
+            if stage == Stage.DEPT_HEAD_REVIEW and req.returned_by_director:
+                state = "текущий (возвращена директором)"
+            d = None  # решение по текущему этапу ещё не принято
+        elif d is not None and not reached_current:
+            state = state_by_decision.get(d.decision, d.decision)
+        else:
+            state = "ожидается"
+            d = None
+        steps.append(TimelineStep(
+            stage=stage, stage_title=Stage.TITLES[stage], state=state,
+            user_name=d.user_name if d else None,
+            comment=d.comment if d else None,
+            decided_at=d.created_at if d else None,
+        ))
+    return steps
+
+
+@router.post("/limit-preview")
+def limit_preview(data: RequestCreateIn, db: Session = Depends(get_db),
+                  user: User = Depends(get_current_user)):
+    """«Окно сверки лимитов» перед созданием: считает лимиты и показывает,
+    кто будет согласовывать (руководитель отдела или сразу директор) — БЕЗ создания заявки."""
+    from app.models.models import Employee
+    from app.services.employees import find_employee, resolve_dept_head
+    from app.services.limits import check_limits, OVERALL_TITLES
+
+    if user.role == Role.EMPLOYEE:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Недоступно для роли «Сотрудник».")
+    org = data.payer if data.payer in ("МФД", "МФО") else None
+    employee = find_employee(db, data.employee_name, org)
+    category = employee.category if employee else Employee.CAT_STAFF
+    result = check_limits(
+        category=category, destination_city=data.destination_city,
+        transport_type=data.transport_type, transport_class=data.transport_class,
+        transport_cost=data.transport_cost, accommodation_cost=data.accommodation_cost)
+    head = resolve_dept_head(db, employee) if employee else None
+    result["overall_title"] = OVERALL_TITLES.get(result["overall"], result["overall"])
+    result["employee_found"] = employee is not None
+    result["dept_head_name"] = head.full_name if head else None
+    result["approver"] = (f"Руководитель отдела: {head.full_name}" if head
+                          else "Сразу генеральный директор (руководитель отдела не требуется)")
+    return result
+
+
+@router.post("", response_model=RequestOut)
+def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
+                   user: User = Depends(get_current_user)):
+    """Ручное создание заявки (режим manual, пока нет API сайта).
+
+    Цепочка ТЗ v4.0: определяем сотрудника из справочника → его руководителя отдела →
+    автопроверка лимитов. Если руководителя нет (сам руководитель/директор/не найден) —
+    заявка идёт сразу генеральному директору.
+    """
+    from app.models.models import Employee
+    from app.services.employees import find_employee, resolve_dept_head, find_user_by_name
+    from app.services.limits import check_limits
+
+    if user.role == Role.EMPLOYEE:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Сотрудники создают командировки на сайте smart.travelmart.ru — "
+                            "в этой программе заявки заводят участники согласования.")
+    if data.date_end < data.date_start:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "Дата прибытия не может быть раньше даты выбытия")
+
+    # Организация сотрудника — из плательщика (МФД/МФО), если указан.
+    org = data.payer if data.payer in ("МФД", "МФО") else None
+    employee = find_employee(db, data.employee_name, org)
+    category = employee.category if employee else Employee.CAT_STAFF
+
+    # --- Автопроверка лимитов ---
+    limit_result = check_limits(
+        category=category,
+        destination_city=data.destination_city,
+        transport_type=data.transport_type,
+        transport_class=data.transport_class,
+        transport_cost=data.transport_cost,
+        accommodation_cost=data.accommodation_cost,
+    )
+    # При превышении комментарий сотрудника обязателен (ТЗ v4.0).
+    over_comment = (data.over_limit_comment or "").strip() or None
+    if limit_result.get("overall") == "exceeded" and not over_comment:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "Обнаружено превышение лимитов — укажите обязательный комментарий "
+                            "(поле «Комментарий к превышению»), чтобы отправить заявку на согласование.")
+
+    # --- Руководитель отдела и стартовый этап ---
+    head = resolve_dept_head(db, employee) if employee else None
+    dept_head_name = head.full_name if head else None
+    dept_head_email = None
+    if head:
+        head_user = find_user_by_name(db, head.full_name)
+        dept_head_email = head_user.email if head_user else None
+
+    start_stage = Stage.DEPT_HEAD_REVIEW if head else Stage.DIRECTOR_REVIEW
+
+    req = Request(
+        **data.model_dump(exclude={"over_limit_comment"}),
+        created_by=user.id, stage=start_stage,
+        employee_id=employee.id if employee else None,
+        dept_head_name=dept_head_name, dept_head_email=dept_head_email,
+        over_limit_comment=over_comment, limit_result=limit_result,
+    )
+    db.add(req)
+    db.flush()
+
+    if head:
+        who = f" ({dept_head_name})" if dept_head_name else ""
+        notify_stage(db, req, "dept_head",
+                     f"Новая заявка №{req.id}: требуется согласование руководителя отдела",
+                     f"Сотрудник {req.employee_name} создал заявку на командировку — требуется "
+                     f"ваше согласование как руководителя отдела{who}. Проверьте данные заявки.")
+    else:
+        # Руководитель не определён — сразу директору, с пояснением почему.
+        reason = ("сотрудник сам является руководителем отдела или генеральным директором"
+                  if employee else "сотрудник не найден в справочнике — отдел не определён")
+        notify_stage(db, req, "director",
+                     f"Новая заявка №{req.id}: требуется согласование генерального директора",
+                     f"Создана заявка на командировку. Этап руководителя отдела пропущен "
+                     f"({reason}). Требуется ваше решение.")
+    log_action(db, "Создание заявки",
+               f"{req.employee_name} → {req.destination_city}; "
+               f"лимиты: {limit_result.get('overall')}; "
+               f"руководитель: {dept_head_name or 'не определён'}", req.id, user)
+    db.commit()
+    db.refresh(req)
+    return _request_out(req)
+
+
+@router.get("", response_model=list[RequestOut])
+def list_requests(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    reqs = db.scalars(select(Request).order_by(Request.id.desc())).all()
+    return [_request_out(r) for r in reqs]
+
+
+@router.get("/{request_id}", response_model=RequestDetailOut)
+def get_request(request_id: int, db: Session = Depends(get_db),
+                user: User = Depends(get_current_user)):
+    req = db.get(Request, request_id)
+    if req is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+    out = _request_out(req)
+    out["decisions"] = [DecisionOut(
+        id=d.id, stage=d.stage, stage_title=Stage.TITLES.get(d.stage, d.stage),
+        user_name=d.user_name, decision=d.decision,
+        decision_title=Decision.TITLES.get(d.decision, d.decision),
+        comment=d.comment, created_at=d.created_at,
+    ) for d in req.decisions]
+    out["timeline"] = _timeline(req)
+    return out
+
+
+@router.post("/{request_id}/action", response_model=RequestDetailOut)
+def do_action(request_id: int, data: ActionIn, db: Session = Depends(get_db),
+              user: User = Depends(get_current_user)):
+    """Все «кнопки» этапов проходят через машину состояний — правила обойти нельзя."""
+    req = db.get(Request, request_id)
+    if req is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+    perform_action(db, req, user, data.action, data.comment, data.expected_stage)
+    db.commit()
+    db.refresh(req)
+    return get_request(request_id, db, user)
+
+
+@router.get("/{request_id}/available-actions")
+def available_actions(request_id: int, db: Session = Depends(get_db),
+                      user: User = Depends(get_current_user)):
+    """Какие кнопки показывать на текущем этапе — только «своей» роли (Фаза 5).
+    Генеральный директор — полный доступ: видит кнопки любого этапа (ТЗ v2.5)."""
+    req = db.get(Request, request_id)
+    if req is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+    required_role = STAGE_ROLES.get(req.stage)
+    if required_role and user.role not in (required_role, Role.DIRECTOR):
+        return {"stage": req.stage, "actions": []}
+    actions = sorted(ALLOWED_ACTIONS.get(req.stage, set()))
+    return {"stage": req.stage, "actions": [
+        {"action": a, "title": ACTION_TITLES[a],
+         "comment_required": a in ("reject", "return")} for a in actions
+    ]}
+
+
+@router.put("/{request_id}/notify-emails")
+def set_notify_emails(request_id: int, data: dict[str, list[str]],
+                      db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Изменить/добавить получателей писем по этапам (ТЗ: «на каждом этапе можно
+    поменять почту»). Ключи: admin_head, director, office_manager, hr, accounting,
+    employee. Пустой список = вернуть получателя по умолчанию."""
+    if user.role == Role.EMPLOYEE:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Менять получателей писем могут только участники согласования.")
+    req = db.get(Request, request_id)
+    if req is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+    allowed_keys = set(ROLE_TITLES)
+    cleaned: dict[str, list[str]] = {}
+    for key, emails in data.items():
+        if key not in allowed_keys:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                f"Неизвестный этап: {key}")
+        valid = []
+        for e in emails:
+            e = e.strip().lower()
+            if not e:
+                continue
+            if "@" not in e or "." not in e.split("@")[-1]:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                    f"Похоже, это не почта: «{e}»")
+            valid.append(e)
+        if valid:
+            cleaned[key] = valid
+    req.notify_overrides = cleaned or None
+    db.add(req)
+    log_action(db, "Изменены получатели писем",
+               "; ".join(f"{ROLE_TITLES[k]}: {', '.join(v)}" for k, v in cleaned.items())
+               or "возвращены получатели по умолчанию", req.id, user)
+    db.commit()
+    return {"notify_overrides": req.notify_overrides,
+            "defaults": {**ROLE_EMAILS, "employee": req.employee_email},
+            "titles": ROLE_TITLES}
+
+
+@router.get("/{request_id}/audit")
+def get_audit(request_id: int, db: Session = Depends(get_db),
+              user: User = Depends(get_current_user)):
+    """Журнал действий по заявке (только для участников согласования)."""
+    if user.role == Role.EMPLOYEE:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Журнал доступен только участникам согласования")
+    rows = db.scalars(select(AuditLog).where(AuditLog.request_id == request_id)
+                      .order_by(AuditLog.id)).all()
+    return [{"id": r.id, "user_name": r.user_name, "action": r.action,
+             "details": r.details, "created_at": r.created_at} for r in rows]
+
+
+@router.get("/{request_id}/notifications")
+def get_notifications(request_id: int, db: Session = Depends(get_db),
+                      user: User = Depends(get_current_user)):
+    """Журнал писем по заявке (только для участников согласования)."""
+    if user.role == Role.EMPLOYEE:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Журнал доступен только участникам согласования")
+    rows = db.scalars(select(Notification).where(Notification.request_id == request_id)
+                      .order_by(Notification.id)).all()
+    return [{"id": r.id, "to_email": r.to_email, "subject": r.subject,
+             "body": r.body, "send_status": r.send_status, "created_at": r.created_at} for r in rows]

@@ -1,0 +1,121 @@
+"""Схемы запросов/ответов API (что принимаем и что отдаём наружу)."""
+from datetime import datetime, date
+
+from pydantic import BaseModel, EmailStr, Field
+
+
+# --- Пользователи и вход ---
+# (Схемы регистрации нет: пользователей заводит система/администратор, не сами сотрудники.)
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class UserOut(BaseModel):
+    id: int
+    full_name: str
+    email: str
+    role: str
+    role_title: str
+
+    model_config = {"from_attributes": True}
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    user: UserOut
+
+
+# --- Заявки ---
+
+class RequestCreateIn(BaseModel):
+    """Ручной ввод данных заявки (режим manual — по образцу письма с сайта)."""
+    external_id: str | None = None
+    employee_name: str = Field(min_length=3, max_length=200)
+    employee_email: EmailStr | None = None
+    employee_phone: str | None = None
+    destination_city: str = Field(min_length=2, max_length=200)
+    destination_country: str = "Россия"
+    date_start: date
+    date_end: date
+    budget: str | None = None
+    payer: str | None = None          # МФД / МФО / ИП Бордей (для закрывающих документов)
+    route_info: str | None = None
+    # Цель поездки — выбирает СОТРУДНИК при создании (ТЗ v2.5), идёт в Excel
+    purpose: str = Field(min_length=3, max_length=200)
+    # --- Состав поездки и данные для автопроверки лимитов (ТЗ v4.0) ---
+    trip_composition: str | None = None       # «билеты» / «отель» / «билеты и отель»
+    transport_type: str | None = None         # авиа / ж/д / нет
+    transport_class: str | None = None        # эконом / плацкарт / купе / СВ / бизнес
+    transport_cost: float | None = None       # стоимость билетов, ₽
+    accommodation_cost: float | None = None   # стоимость проживания за сутки, ₽
+    over_limit_comment: str | None = None     # обязателен, если есть превышение лимитов
+
+
+class DecisionOut(BaseModel):
+    id: int
+    stage: str
+    stage_title: str
+    user_name: str | None
+    decision: str
+    decision_title: str
+    comment: str | None
+    created_at: datetime
+
+
+class TimelineStep(BaseModel):
+    """Один шаг «хода согласования» для интерфейса."""
+    stage: str
+    stage_title: str
+    state: str          # ожидается / текущий / согласовано / отказано / возвращено / оформлено / закрыто
+    user_name: str | None = None
+    comment: str | None = None
+    decided_at: datetime | None = None
+
+
+class RequestOut(BaseModel):
+    id: int
+    external_id: str | None
+    employee_name: str
+    employee_email: str | None
+    employee_phone: str | None
+    destination_city: str
+    destination_country: str
+    date_start: date
+    date_end: date
+    budget: str | None
+    payer: str | None
+    route_info: str | None
+    trip_type: str | None
+    purpose: str | None
+    stage: str
+    stage_title: str
+    status: str
+    returned_by_director: bool
+    notify_overrides: dict[str, list[str]] | None = None  # изменённые получатели писем
+    # --- Цепочка ТЗ v4.0 ---
+    employee_id: int | None = None
+    dept_head_name: str | None = None
+    dept_head_email: str | None = None
+    trip_composition: str | None = None
+    transport_type: str | None = None
+    transport_class: str | None = None
+    transport_cost: float | None = None
+    accommodation_cost: float | None = None
+    over_limit_comment: str | None = None
+    limit_result: dict | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class RequestDetailOut(RequestOut):
+    decisions: list[DecisionOut]
+    timeline: list[TimelineStep]
+
+
+class ActionIn(BaseModel):
+    """Действие на текущем этапе заявки."""
+    action: str                      # approve / reject / return / tickets_issued / close
+    comment: str | None = None
+    expected_stage: str | None = None  # защита от двойных нажатий: какой этап видел пользователь
