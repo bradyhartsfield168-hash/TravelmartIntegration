@@ -1,0 +1,18 @@
+# Секреты — никогда в git
+.env
+backend/.env
+
+# База данных (файл SQLite)
+*.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+
+# Служебное
+*.log

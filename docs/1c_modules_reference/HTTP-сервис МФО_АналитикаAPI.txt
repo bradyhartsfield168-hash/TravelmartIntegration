@@ -1,0 +1,100 @@
+////////////////////////////////////////////////////////////////////////////////
+// Модуль HTTP-сервиса: МФО_АналитикаAPI
+//
+// Шаблоны URL в конфигураторе и связанные обработчики:
+//   GET  /manufacturers           -> ManufacturersGET
+//   GET  /agreements              -> AgreementsGET
+//   GET  /agreement-items         -> AgreementItemsGET
+//   GET  /pharmacy-networks       -> PharmacyNetworksGET
+//   GET  /pharmacy-points         -> PharmacyPointsGET
+//   GET  /warehouses              -> WarehousesGET
+//   GET  /distributors            -> DistributorsGET
+//   POST /agreement-pharmacies    -> AgreementPharmaciesPOST
+//   POST /agreement-distributors  -> AgreementDistributorsPOST
+//   POST /reports/input           -> GenerateInputReportPOST
+//   POST /reports/so              -> GenerateSOReportPOST
+//   POST /reports/db              -> GenerateDBReportPOST
+//   POST /reports/eo-purchases    -> EOPurchasesSummaryPOST
+//   POST /reports/so-purchases    -> SOPurchasesSummaryPOST
+//   POST /agreed-inns             -> AgreedINNsPOST
+//   GET  /report-schemas          -> ReportSchemasGET
+//   GET  /report-schemas/{ref}    -> ReportSchemaByRefGET
+//   POST /eo-availability         -> EOAvailabilityPOST
+//   POST /eo-availability/export  -> EOAvailabilityExportPOST
+////////////////////////////////////////////////////////////////////////////////
+
+Функция ManufacturersGET(Запрос)
+	Возврат МФО_АналитикаAPI_Производители.ПолучитьПроизводителей(Запрос);
+КонецФункции
+
+Функция AgreementItemsGET(Запрос)
+	Возврат МФО_АналитикаAPI_НоменклатураСоглашений.ПолучитьНоменклатуруСоглашения(Запрос);
+КонецФункции
+
+Функция PharmacyNetworksGET(Запрос)
+	Возврат МФО_АналитикаAPI_АптечныеСети.ПолучитьАптечныеСети(Запрос);
+КонецФункции
+
+Функция AgreementsGET(Запрос)
+	Возврат МФО_АналитикаAPI_Соглашения.ПолучитьСоглашения(Запрос);
+КонецФункции
+
+Функция GenerateInputReportPOST(Запрос)
+	Возврат МФО_АналитикаAPI_ВходнойОтчет.СформироватьXLSXОтчетПродаж(Запрос);
+КонецФункции
+
+Функция AgreedINNsPOST(Запрос)
+	Возврат МФО_АналитикаAPI_СогласованныеИНН.ПолучитьСогласованныеИНН(Запрос);
+КонецФункции
+
+Функция WarehousesGET(Запрос)
+	Возврат МФО_АналитикаAPI_Склады.ПолучитьСклады(Запрос);
+КонецФункции
+
+Функция PharmacyPointsGET(Запрос)
+	Возврат МФО_АналитикаAPI_ТочкиАптечныхСетей.ПолучитьТочкиАптечныхСетей(Запрос);
+КонецФункции
+
+Функция SOPurchasesSummaryPOST(Запрос)
+	Возврат МФО_АналитикаAPI_СводнаяСО.ПолучитьСводнуюСО(Запрос);
+КонецФункции
+
+Функция EOPurchasesSummaryPOST(Запрос)
+	Возврат МФО_АналитикаAPI_СводнаяЕО.ПолучитьСводнуюЕО(Запрос);
+КонецФункции
+
+Функция DistributorsGET(Запрос)
+	Возврат МФО_АналитикаAPI_Дистрибьюторы.ПолучитьДистрибьюторов();
+КонецФункции
+
+Функция GenerateDBReportPOST(Запрос)
+	Возврат МФО_АналитикаAPI_ОтчетПоДаннымДБ.СформироватьОтчетПоДаннымДБ(Запрос);
+КонецФункции
+
+Функция AgreementPharmaciesPOST(Запрос)
+	Возврат МФО_АналитикаAPI_АптекиСоглашения.ПолучитьАптекиСоглашения(Запрос);
+КонецФункции
+
+Функция AgreementDistributorsPOST(Запрос)
+	Возврат МФО_АналитикаAPI_ДистрибьюторыСоглашения.ПолучитьДистрибьюторовСоглашения(Запрос);
+КонецФункции
+
+Функция GenerateSOReportPOST(Запрос)
+	Возврат МФО_АналитикаAPI_ВыходнойОтчетСО.СформироватьОтчетСО(Запрос);
+КонецФункции
+
+Функция ReportSchemasGET(Запрос)
+	Возврат МФО_АналитикаAPI_СхемыОтчетаПР.ПолучитьСписокСхем(Запрос);
+КонецФункции
+
+Функция ReportSchemaByRefGET(Запрос)
+	Возврат МФО_АналитикаAPI_СхемыОтчетаПР.ПолучитьСхемуПоСсылке(Запрос);
+КонецФункции
+
+Функция EOAvailabilityPOST(Запрос)
+	Возврат МФО_АналитикаAPI_НаличиеЕО.ПолучитьНаличиеЕО(Запрос);
+КонецФункции
+
+Функция EOAvailabilityExportPOST(Запрос)
+	Возврат МФО_АналитикаAPI_НаличиеЕО.ВыгрузитьНаличиеЕО(Запрос);
+КонецФункции

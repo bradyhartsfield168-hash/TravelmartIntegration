@@ -1,0 +1,250 @@
+"""Таблицы базы данных (по разделу 6.1 CLAUDE.md)."""
+from datetime import datetime, date
+
+from sqlalchemy import String, Integer, Text, Date, DateTime, Boolean, ForeignKey, JSON
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.models.db import Base
+
+
+# --- Справочники (строковые константы, чтобы не плодить таблицы) ---
+
+class Role:
+    """Роли пользователей. Пока у всех полный доступ (по ТЗ), но роль храним."""
+    DEPT_HEAD = "dept_head"            # Руководитель отдела командируемого сотрудника (ТЗ v4.0)
+    ADMIN_HEAD = "admin_head"          # Руководитель админ. отдела (устар.: выведен из цепочки)
+    DIRECTOR = "director"              # Генеральный директор
+    OFFICE_MANAGER = "office_manager"  # Офис-менеджер
+    HR = "hr"                          # HR-отдел
+    EMPLOYEE = "employee"              # Обычный сотрудник
+
+    ALL = [DEPT_HEAD, ADMIN_HEAD, DIRECTOR, OFFICE_MANAGER, HR, EMPLOYEE]
+
+    TITLES = {
+        DEPT_HEAD: "Руководитель отдела",
+        ADMIN_HEAD: "Руководитель административного отдела",
+        DIRECTOR: "Генеральный директор",
+        OFFICE_MANAGER: "Офис-менеджер",
+        HR: "HR-отдел",
+        EMPLOYEE: "Сотрудник",
+    }
+
+
+class Stage:
+    """Внутренние этапы заявки (пользователю показываем статус, а не этап)."""
+    DEPT_HEAD_REVIEW = "dept_head_review"  # 1. Согласование руководителем отдела сотрудника (ТЗ v4.0)
+    ADMIN_REVIEW = "admin_review"          # устар.: этап админ. отдела (оставлен для миграции старых заявок)
+    DIRECTOR_REVIEW = "director_review"    # 2. Согласование ген. директором
+    OFFICE_MANAGER = "office_manager"      # 3. Оформление билетов (авто)
+    HR_PROCESSING = "hr_processing"        # 4. Обработка HR
+    SBIS_SIGNING = "sbis_signing"          # 5. Создана в 1С → на подписании в СБИС (финальная точка приложения)
+    CLOSED = "closed"                      # Завершено (устар. терминал, для старых заявок)
+    REJECTED = "rejected"                  # Согласование невозможно (терминальный)
+
+    ORDER = [DEPT_HEAD_REVIEW, DIRECTOR_REVIEW, OFFICE_MANAGER, HR_PROCESSING, SBIS_SIGNING]
+
+    TITLES = {
+        DEPT_HEAD_REVIEW: "Согласование руководителем отдела",
+        ADMIN_REVIEW: "Проверка административным отделом",
+        DIRECTOR_REVIEW: "Согласование генеральным директором",
+        # Офис-менеджер исключён из цепочки (ТЗ v2.5): оформление — автоматическое
+        OFFICE_MANAGER: "Оформление билетов (автоматически)",
+        HR_PROCESSING: "Обработка HR-отделом",
+        SBIS_SIGNING: "На подписании в СБИС",
+        CLOSED: "Закрыто",
+        REJECTED: "Отклонено",
+    }
+
+
+class Status:
+    """Три статуса заявки, видимые пользователю (раздел 4 CLAUDE.md)."""
+    IN_PROGRESS = "В процессе"
+    DONE = "Завершено"
+    IMPOSSIBLE = "Согласование невозможно"
+
+    @staticmethod
+    def from_stage(stage: str) -> str:
+        if stage in (Stage.CLOSED, Stage.SBIS_SIGNING):
+            return Status.DONE
+        if stage == Stage.REJECTED:
+            return Status.IMPOSSIBLE
+        return Status.IN_PROGRESS
+
+
+# --- Таблицы ---
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    full_name: Mapped[str] = mapped_column(String(200))           # ФИО
+    email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    role: Mapped[str] = mapped_column(String(50), default=Role.EMPLOYEE)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Request(Base):
+    """Заявка на командировку."""
+    __tablename__ = "requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    external_id: Mapped[str | None] = mapped_column(String(50), index=True)  # № с сайта, напр. 6822975
+
+    # Данные командировки (по образцу письма-отбивки с сайта)
+    employee_name: Mapped[str] = mapped_column(String(200))                  # ФИО командируемого
+    employee_email: Mapped[str | None] = mapped_column(String(200))
+    employee_phone: Mapped[str | None] = mapped_column(String(50))
+    destination_city: Mapped[str] = mapped_column(String(200))               # Город назначения
+    destination_country: Mapped[str] = mapped_column(String(100), default="Россия")
+    date_start: Mapped[date] = mapped_column(Date)                           # Дата выбытия (план)
+    date_end: Mapped[date] = mapped_column(Date)                             # Дата прибытия (план)
+    budget: Mapped[str | None] = mapped_column(String(50))                   # Бюджет, напр. «10 149 ₽»
+    payer: Mapped[str | None] = mapped_column(String(50))                    # За счёт средств: МФД/МФО/ИП Бордей
+    route_info: Mapped[str | None] = mapped_column(Text)                     # Описание маршрута/услуг
+    raw_data: Mapped[dict | None] = mapped_column(JSON)                      # Сырой снимок данных с сайта
+
+    # Поля HR (Фаза 2)
+    trip_type: Mapped[str | None] = mapped_column(String(10))                # Тип для Excel: МФД или МФО
+    purpose: Mapped[str | None] = mapped_column(Text)                        # Цель поездки (вводит HR)
+
+    # --- Цепочка ТЗ v4.0: руководитель отдела + автопроверка лимитов ---
+    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"))  # сотрудник из справочника
+    dept_head_name: Mapped[str | None] = mapped_column(String(200))          # ФИО руководителя отдела (кто согласует)
+    dept_head_email: Mapped[str | None] = mapped_column(String(200))         # его почта для уведомления
+    # Состав поездки (ТЗ v4.0): «билеты» / «отель» / «билеты и отель»
+    trip_composition: Mapped[str | None] = mapped_column(String(30))
+    # Данные для проверки лимитов (вводит сотрудник при создании; пока API нет — вручную)
+    transport_type: Mapped[str | None] = mapped_column(String(20))           # авиа / ж/д / нет
+    transport_class: Mapped[str | None] = mapped_column(String(30))          # эконом / плацкарт / купе / СВ / бизнес
+    transport_cost: Mapped[float | None] = mapped_column()                   # стоимость билетов, ₽ (для правила МСК↔СПб)
+    accommodation_cost: Mapped[float | None] = mapped_column()               # стоимость проживания за сутки, ₽
+    over_limit_comment: Mapped[str | None] = mapped_column(Text)             # обязательный комментарий при превышении
+    limit_result: Mapped[dict | None] = mapped_column(JSON)                  # снимок результата проверки лимитов
+
+    stage: Mapped[str] = mapped_column(String(50), default=Stage.DEPT_HEAD_REVIEW, index=True)
+    returned_by_director: Mapped[bool] = mapped_column(Boolean, default=False)  # пометка «возвращена директором»
+
+    # Изменённые/дополненные получатели писем по этапам (ТЗ: «можно менять или добавлять
+    # почту на каждом этапе»). Вид: {"director": ["a@b.ru", "c@d.ru"], ...}; пусто = по умолчанию.
+    notify_overrides: Mapped[dict | None] = mapped_column(JSON)
+
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    decisions: Mapped[list["Decision"]] = relationship(back_populates="request", order_by="Decision.id")
+
+    @property
+    def status(self) -> str:
+        return Status.from_stage(self.stage)
+
+
+class Decision(Base):
+    """Решение на этапе: согласовано / отказано / возврат / билеты оформлены / закрыто."""
+    __tablename__ = "decisions"
+
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    RETURNED = "returned"
+    TICKETS_ISSUED = "tickets_issued"
+    CLOSED = "closed"
+    VERIFIED = "verified"
+
+    TITLES = {
+        APPROVED: "Согласовано",
+        REJECTED: "Не согласовано",
+        RETURNED: "Возвращено на доработку",
+        TICKETS_ISSUED: "Командировка оформлена",
+        CLOSED: "Согласование закрыто",
+        VERIFIED: "Проверено HR, командировка создана в 1С",
+    }
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey("requests.id"), index=True)
+    stage: Mapped[str] = mapped_column(String(50))                # на каком этапе принято
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    user_name: Mapped[str | None] = mapped_column(String(200))    # ФИО на момент решения
+    decision: Mapped[str] = mapped_column(String(30))
+    comment: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    request: Mapped["Request"] = relationship(back_populates="decisions")
+
+
+class FileRecord(Base):
+    """Файлы заявки: PDF-билеты и готовые Excel (Фаза 2)."""
+    __tablename__ = "files"
+
+    PDF_DEPARTURE = "pdf_билет_отправление"
+    PDF_ARRIVAL = "pdf_билет_прибытие"
+    EXCEL_TITUL = "excel_титул"
+    EXCEL_UCMS = "excel_ucms"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey("requests.id"), index=True)
+    file_type: Mapped[str] = mapped_column(String(50))
+    path: Mapped[str] = mapped_column(String(500))
+    original_name: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AuditLog(Base):
+    """Журнал действий: кто, когда, что сделал (раздел 5 CLAUDE.md)."""
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int | None] = mapped_column(ForeignKey("requests.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    user_name: Mapped[str | None] = mapped_column(String(200))
+    action: Mapped[str] = mapped_column(String(100))
+    details: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Employee(Base):
+    """Справочник сотрудников (загружается из выгрузок 1С:ЗУП «Штатные сотрудники»).
+
+    Нужен для цепочки ТЗ v4.0: определить отдел сотрудника, его руководителя
+    (кто согласует командировку) и категорию лимитов (по должности).
+    Ключ сопоставления с 1С — табельный номер.
+    """
+    # Категории лимитов (правило «должность → категория» подтверждено пользователем 2026-07-15)
+    CAT_GENDIR = "gendir"                  # Генеральный директор — всё по факту, не проверяется
+    CAT_MANAGEMENT = "management_head"     # Руководство Общества — ж/д СПб ≤ 13 200
+    CAT_LEAD = "lead_manager"              # Ведущий менеджер — ж/д СПб ≤ 11 000
+    CAT_STAFF = "staff"                    # Старший менеджер / прочие
+
+    CATEGORY_TITLES = {
+        CAT_GENDIR: "Генеральный директор (по факту)",
+        CAT_MANAGEMENT: "Руководство Общества",
+        CAT_LEAD: "Ведущий менеджер",
+        CAT_STAFF: "Старший менеджер / прочие",
+    }
+
+    __tablename__ = "employees"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    full_name: Mapped[str] = mapped_column(String(200), index=True)
+    tab_number: Mapped[str | None] = mapped_column(String(50), index=True)   # табельный номер (ключ к 1С)
+    position: Mapped[str | None] = mapped_column(String(300))                # должность по штатному расписанию
+    department: Mapped[str | None] = mapped_column(String(200), index=True)  # отдел (из должности, между /.../)
+    organization: Mapped[str | None] = mapped_column(String(20))            # МФД / МФО
+    category: Mapped[str] = mapped_column(String(30), default=CAT_STAFF)     # категория лимитов
+    is_dept_head: Mapped[bool] = mapped_column(Boolean, default=False)       # руководитель своего отдела
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Notification(Base):
+    """Журнал писем. Пока SMTP выключен — письма записываются со статусом «запланировано»."""
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int | None] = mapped_column(ForeignKey("requests.id"), index=True)
+    to_email: Mapped[str] = mapped_column(String(300))
+    subject: Mapped[str] = mapped_column(String(500))
+    body: Mapped[str | None] = mapped_column(Text)
+    send_status: Mapped[str] = mapped_column(String(100), default="запланировано (SMTP не подключён)")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

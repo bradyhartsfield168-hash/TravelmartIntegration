@@ -1,0 +1,164 @@
+"""Автопроверка лимитов командировки (ТЗ v4.0, таблица «Лимиты.png»).
+
+Категории и нормы (подтверждено пользователем 2026-07-15):
+  • gendir           — всё «по факту», НЕ проверяется;
+  • management_head  — авиа эконом; ж/д купе/СВ; проживание МСК 10 000 / регионы 8 000;
+                       спецправило ж/д МСК↔СПб: ≤ 13 200;
+  • lead_manager     — то же по классу/проживанию, но ж/д МСК↔СПб: ≤ 11 000;
+  • staff            — авиа эконом; ж/д купе/плацкарт; проживание МСК 7 600 / регионы 6 100.
+
+Суточные у всех 700 ₽ (не проверяются — фиксированы).
+Проживание считается ПО МЕСТУ НАЗНАЧЕНИЯ: в Москву → лимит «МСК»; из Москвы в регион → «Регионы».
+На старте — только РФ (загран отложен).
+"""
+from app.models.models import Employee
+
+# Классы транспорта по «уровню комфорта» (проверяем, что не выше разрешённого потолка).
+AIR_RANK = {"эконом": 1, "комфорт": 2, "бизнес": 3}
+RAIL_RANK = {"плацкарт": 1, "сидячий": 1, "купе": 2, "св": 3, "люкс": 3}
+
+# Нормы по категориям
+LIMITS = {
+    Employee.CAT_GENDIR: None,  # по факту
+    Employee.CAT_MANAGEMENT: {
+        "air_max": "эконом", "rail_max": "св",
+        "hotel": {"msk": 10000, "region": 8000}, "spb_rail": 13200,
+    },
+    Employee.CAT_LEAD: {
+        "air_max": "эконом", "rail_max": "св",
+        "hotel": {"msk": 10000, "region": 8000}, "spb_rail": 11000,
+    },
+    Employee.CAT_STAFF: {
+        "air_max": "эконом", "rail_max": "купе",
+        "hotel": {"msk": 7600, "region": 6100}, "spb_rail": None,
+    },
+}
+
+MOSCOW_NAMES = {"москва", "moscow", "г. москва", "г москва"}
+SPB_NAMES = {"санкт-петербург", "спб", "санкт петербург", "petersburg", "saint petersburg", "с-пб"}
+
+
+def _norm_city(name: str) -> str:
+    return (name or "").strip().lower().replace("ё", "е")
+
+
+def is_moscow(city: str) -> bool:
+    return _norm_city(city) in MOSCOW_NAMES
+
+
+def is_spb(city: str) -> bool:
+    return _norm_city(city) in SPB_NAMES
+
+
+def check_limits(*, category: str, destination_city: str,
+                 origin_city: str = "Москва",
+                 transport_type: str | None = None,
+                 transport_class: str | None = None,
+                 transport_cost: float | None = None,
+                 accommodation_cost: float | None = None) -> dict:
+    """Возвращает результат проверки:
+        {
+          "overall": "within" | "exceeded" | "insufficient" | "not_checked",
+          "category": <код>, "category_title": <текст>,
+          "lines": [ {item, value, limit, status, note} ],  # status: ok|exceeded|unknown
+        }
+    """
+    result = {
+        "category": category,
+        "category_title": Employee.CATEGORY_TITLES.get(category, category),
+        "lines": [],
+    }
+
+    norms = LIMITS.get(category)
+    if norms is None:  # ген. директор — не проверяется
+        result["overall"] = "not_checked"
+        result["lines"].append({
+            "item": "Проверка лимитов", "value": "—", "limit": "по факту",
+            "status": "ok", "note": "Командировки генерального директора не проверяются."})
+        return result
+
+    dest_msk = is_moscow(destination_city)
+    lines = result["lines"]
+    statuses = []
+
+    # --- 1. Класс транспорта ---
+    ttype = (transport_type or "").lower()
+    tclass = (transport_class or "").strip().lower()
+    if "авиа" in ttype:
+        if not tclass:
+            lines.append({"item": "Класс авиабилета", "value": "не указан",
+                          "limit": norms["air_max"], "status": "unknown",
+                          "note": "Класс не указан — проверьте вручную."})
+            statuses.append("unknown")
+        else:
+            rank = AIR_RANK.get(tclass, 99)
+            ok = rank <= AIR_RANK[norms["air_max"]]
+            lines.append({"item": "Класс авиабилета", "value": transport_class,
+                          "limit": f"не выше «{norms['air_max']}»",
+                          "status": "ok" if ok else "exceeded",
+                          "note": "" if ok else "Класс выше разрешённого."})
+            statuses.append("ok" if ok else "exceeded")
+    elif "ж/д" in ttype or "жд" in ttype or "поезд" in ttype:
+        if not tclass:
+            lines.append({"item": "Класс ж/д билета", "value": "не указан",
+                          "limit": f"не выше «{norms['rail_max']}»", "status": "unknown",
+                          "note": "Класс не указан — проверьте вручную."})
+            statuses.append("unknown")
+        else:
+            rank = RAIL_RANK.get(tclass, 99)
+            ok = rank <= RAIL_RANK[norms["rail_max"]]
+            lines.append({"item": "Класс ж/д билета", "value": transport_class,
+                          "limit": f"не выше «{norms['rail_max']}»",
+                          "status": "ok" if ok else "exceeded",
+                          "note": "" if ok else "Класс выше разрешённого."})
+            statuses.append("ok" if ok else "exceeded")
+
+        # Спецправило ж/д МСК↔СПб (сумма билетов)
+        route_msk_spb = ((is_moscow(origin_city) and is_spb(destination_city))
+                         or (is_spb(origin_city) and is_moscow(destination_city)))
+        if route_msk_spb and norms["spb_rail"]:
+            if transport_cost is None:
+                lines.append({"item": "Стоимость ж/д МСК↔СПб", "value": "не указана",
+                              "limit": f"≤ {norms['spb_rail']:,.0f} ₽".replace(",", " "),
+                              "status": "unknown", "note": "Стоимость не указана — проверьте вручную."})
+                statuses.append("unknown")
+            else:
+                ok = transport_cost <= norms["spb_rail"]
+                lines.append({"item": "Стоимость ж/д МСК↔СПб",
+                              "value": f"{transport_cost:,.0f} ₽".replace(",", " "),
+                              "limit": f"≤ {norms['spb_rail']:,.0f} ₽".replace(",", " "),
+                              "status": "ok" if ok else "exceeded",
+                              "note": "" if ok else "Стоимость выше лимита для маршрута МСК↔СПб."})
+                statuses.append("ok" if ok else "exceeded")
+
+    # --- 2. Проживание (по месту назначения) ---
+    if accommodation_cost is not None:
+        hotel_limit = norms["hotel"]["msk"] if dest_msk else norms["hotel"]["region"]
+        where = "Москва" if dest_msk else "регион"
+        ok = accommodation_cost <= hotel_limit
+        lines.append({"item": f"Проживание (место назначения: {where})",
+                      "value": f"{accommodation_cost:,.0f} ₽/сутки".replace(",", " "),
+                      "limit": f"≤ {hotel_limit:,.0f} ₽/сутки".replace(",", " "),
+                      "status": "ok" if ok else "exceeded",
+                      "note": "" if ok else "Стоимость проживания выше лимита."})
+        statuses.append("ok" if ok else "exceeded")
+
+    # --- 3. Суточные (фиксированы, справочно) ---
+    lines.append({"item": "Суточные", "value": "700 ₽", "limit": "700 ₽",
+                  "status": "ok", "note": "Фиксированная норма (РФ)."})
+
+    if "exceeded" in statuses:
+        result["overall"] = "exceeded"
+    elif "unknown" in statuses or not statuses:
+        result["overall"] = "insufficient"
+    else:
+        result["overall"] = "within"
+    return result
+
+
+OVERALL_TITLES = {
+    "within": "В пределах лимитов",
+    "exceeded": "Есть превышение лимитов",
+    "insufficient": "Недостаточно данных — проверьте вручную",
+    "not_checked": "Не проверяется",
+}
