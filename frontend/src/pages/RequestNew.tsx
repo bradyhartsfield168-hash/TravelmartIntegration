@@ -1,6 +1,6 @@
 // Создание заявки на командировку (ТЗ v4.0):
 // поля состава поездки и данных для лимитов + «окно сверки лимитов» перед отправкой.
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   App as AntdApp, Alert, Button, Card, Col, DatePicker, Form, Input, InputNumber,
   Modal, Row, Select, Space, Table, Tag, Typography,
@@ -37,6 +37,10 @@ const PURPOSES = [
   { value: 'Обучение' },
 ]
 
+// Сайт TravelMart — сотрудник подбирает там билеты/отель, затем возвращается на портал
+// и вписывает № командировки (схема-«мостик»; при подключении API станет автоматически).
+const TRAVELMART_URL = 'https://smart.travelmart.ru'
+
 // Классы билета зависят от вида транспорта
 const CLASS_OPTIONS: Record<string, { value: string }[]> = {
   'авиа': [{ value: 'эконом' }, { value: 'комфорт' }, { value: 'бизнес' }],
@@ -65,6 +69,33 @@ export default function RequestNew() {
   const [overComment, setOverComment] = useState('')
 
   const [transportType, setTransportType] = useState<string | undefined>()
+
+  // «Возврат из TravelMart»: открываем сайт в новой вкладке; когда сотрудник
+  // возвращается на нашу вкладку — показываем окно-подсказку продолжить заявку.
+  // (Настоящий авто-редирект с их сайта возможен только через платный SSO их
+  // платформы; это — рабочий аналог целиком на нашей стороне.)
+  const wentToTravelmart = useRef(false)
+  const [returnPromptOpen, setReturnPromptOpen] = useState(false)
+
+  const openTravelmart = () => {
+    wentToTravelmart.current = true
+    window.open(TRAVELMART_URL, '_blank', 'noopener,noreferrer')
+  }
+
+  useEffect(() => {
+    const onBack = () => {
+      if (wentToTravelmart.current && document.visibilityState === 'visible') {
+        wentToTravelmart.current = false
+        setReturnPromptOpen(true)
+      }
+    }
+    document.addEventListener('visibilitychange', onBack)
+    window.addEventListener('focus', onBack)
+    return () => {
+      document.removeEventListener('visibilitychange', onBack)
+      window.removeEventListener('focus', onBack)
+    }
+  }, [])
 
   // Шаг 1: собрать данные и запросить проверку лимитов (заявка ещё НЕ создаётся)
   const onFinish = async (v: FormValues) => {
@@ -118,6 +149,19 @@ export default function RequestNew() {
     <div className="scene-fg">
     {/* форма шире и по центру — равные отступы от рам окна (переплёты симметричны центру сцены) */}
     <Card title="Новая заявка на командировку" style={{ maxWidth: 1180, margin: '0 auto' }}>
+      <Alert type="info" showIcon style={{ marginBottom: 16 }}
+        message="Сначала подберите билеты и отель в TravelMart"
+        description={
+          <Space direction="vertical" size={6}>
+            <Typography.Text>
+              Оформите билеты/гостиницу на сайте TravelMart, затем вернитесь сюда, впишите
+              № командировки с сайта и заполните заявку — она уйдёт на согласование.
+            </Typography.Text>
+            <Button type="primary" onClick={openTravelmart}>
+              Перейти в TravelMart ↗
+            </Button>
+          </Space>
+        } />
       <Form<FormValues> layout="vertical" onFinish={onFinish}
         initialValues={{ destination_country: 'Россия', trip_composition: 'билеты и отель' }}>
         <Row gutter={16}>
@@ -215,7 +259,8 @@ export default function RequestNew() {
 
         <Row gutter={16}>
           <Col span={6}>
-            <Form.Item name="external_id" label="№ командировки на сайте">
+            <Form.Item name="external_id" label="№ командировки из TravelMart"
+              tooltip="Номер, который присвоил сайт TravelMart после подбора билетов">
               <Input placeholder="6822975" />
             </Form.Item>
           </Col>
@@ -236,6 +281,24 @@ export default function RequestNew() {
       </Form>
     </Card>
     </div>
+
+    {/* Окно-подсказка: сотрудник вернулся из TravelMart */}
+    <Modal
+      open={returnPromptOpen}
+      title="С возвращением из TravelMart!"
+      okText="Продолжить заявку"
+      cancelText="Ещё не оформил"
+      onOk={() => setReturnPromptOpen(false)}
+      onCancel={() => setReturnPromptOpen(false)}
+    >
+      <Typography.Paragraph>
+        Оформили билеты и гостиницу? Впишите <b>№ командировки из TravelMart</b> и заполните
+        остальные поля — заявка уйдёт на согласование.
+      </Typography.Paragraph>
+      <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+        Если ещё не закончили — вернитесь на вкладку TravelMart и завершите подбор.
+      </Typography.Paragraph>
+    </Modal>
 
     {/* Окно сверки лимитов */}
     <Modal

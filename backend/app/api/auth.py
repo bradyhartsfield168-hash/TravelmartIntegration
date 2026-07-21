@@ -22,12 +22,36 @@ def _user_out(user: User) -> UserOut:
 
 @router.post("/login", response_model=TokenOut)
 def login(data: LoginIn, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.email == data.email.lower()))
-    if user is None or not verify_password(data.password, user.password_hash):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверная почта или пароль")
-    if not user.is_active:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
-    return TokenOut(access_token=create_token(user), user=_user_out(user))
+    email = data.email.strip().lower()
+    user = db.scalar(select(User).where(User.email == email))
+
+    # 1) Обычный вход по локальному паролю (штатные учётки работают как раньше)
+    if user is not None and verify_password(data.password, user.password_hash):
+        if not user.is_active:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
+        return TokenOut(access_token=create_token(user), user=_user_out(user))
+
+    # 2) Вход через Active Directory (если включён): пароль проверяет домен Windows.
+    #    Роль у новой учётки — «Сотрудник»; у существующей роль сохраняется.
+    from app.integrations.active_directory import ad_authenticate
+    ad = ad_authenticate(email, data.password)
+    if ad is not None:
+        if user is None:
+            from app.core.security import hash_password
+            import secrets
+            user = User(
+                full_name=ad["full_name"], email=email, role=Role.EMPLOYEE,
+                # локальный пароль недоступен для входа — вход только через AD
+                password_hash=hash_password(secrets.token_urlsafe(24)),
+            )
+            db.add(user)
+            db.commit()
+            db.refresh(user)
+        if not user.is_active:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
+        return TokenOut(access_token=create_token(user), user=_user_out(user))
+
+    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверная почта или пароль")
 
 
 @router.get("/me", response_model=UserOut)

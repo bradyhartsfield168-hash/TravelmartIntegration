@@ -24,9 +24,8 @@ def _safe_exec(conn, sql: str):
 
 with engine.connect() as _conn:
     _safe_exec(_conn, "ALTER TABLE requests ADD COLUMN notify_overrides JSON")
-    # Этап офис-менеджера исключён из цепочки (ТЗ v2.5): старые заявки на этом
-    # этапе переводим в HR, чтобы они не «зависли».
-    _safe_exec(_conn, "UPDATE requests SET stage='hr_processing' WHERE stage='office_manager'")
+    # (Миграция «office_manager → hr_processing» УДАЛЕНА 2026-07-19: этап оформления
+    # офис-менеджером ВЕРНУЛСЯ в цепочку по схеме-«мостику» TravelMart — сгонять с него нельзя!)
     # --- Цепочка ТЗ v4.0: новые колонки заявки + перевод старого этапа ---
     for _col in (
         "employee_id INTEGER", "dept_head_name VARCHAR(200)", "dept_head_email VARCHAR(200)",
@@ -52,10 +51,12 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# Разрешаем запросы от интерфейса (React на другом порту при разработке)
+# Разрешаем запросы от интерфейса (React на другом порту при разработке).
+# В боевом режиме интерфейс отдаёт сам сервер (см. ниже) — тогда CORS не нужен вовсе.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://mfo.local"],
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173",
+                   "http://portal.mfo.local", "http://portal.mfo.local:8000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -66,7 +67,55 @@ app.include_router(requests_api.router)
 app.include_router(files_api.router)
 
 
+# --- Фоновое авточтение почты (Путь 1): № командировки + PDF-билеты из писем TravelMart ---
+# Запускается ТОЛЬКО при MAIL_IMAP_ENABLED=true (после получения доступа к ящику от IT).
+# Отдельный поток-демон опрашивает ящик раз в MAIL_POLL_SECONDS и подставляет данные в заявки.
+@app.on_event("startup")
+def _start_mail_poller():
+    from app.core.config import settings as _s
+    if not _s.MAIL_IMAP_ENABLED:
+        return
+    import threading, time
+
+    def _loop():
+        from app.integrations.mail_reader import poll_and_attach
+        while True:
+            try:
+                with SessionLocal() as db:
+                    poll_and_attach(db, mark_seen=True)
+            except Exception:
+                pass  # сбой чтения почты не должен ронять сервер
+            time.sleep(max(30, _s.MAIL_POLL_SECONDS))
+
+    threading.Thread(target=_loop, daemon=True, name="mail-poller").start()
+
+
 @app.get("/api/health")
 def health():
     """Проверка, что сервер жив."""
     return {"status": "ok"}
+
+
+# --- Боевой режим: сервер сам отдаёт собранный интерфейс (frontend/dist) ---
+# Собрать интерфейс: (из папки frontend) npm run build. После этого весь сайт
+# доступен по одному адресу (например http://portal.mfo.local) без запуска
+# «npm run dev» — это и есть переезд с localhost на домен компании.
+from pathlib import Path  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
+
+_FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+
+if _FRONTEND_DIST.is_dir():
+    app.mount("/assets", StaticFiles(directory=_FRONTEND_DIST / "assets"), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def _spa(full_path: str):
+        """Отдаёт файлы интерфейса; для страниц (/requests/5 и т.п.) — index.html,
+        а дальше маршрутом занимается сам React (SPA-fallback)."""
+        candidate = (_FRONTEND_DIST / full_path).resolve()
+        # защита от выхода за пределы папки dist через «..»
+        if (full_path and candidate.is_file()
+                and str(candidate).startswith(str(_FRONTEND_DIST.resolve()))):
+            return FileResponse(candidate)
+        return FileResponse(_FRONTEND_DIST / "index.html")

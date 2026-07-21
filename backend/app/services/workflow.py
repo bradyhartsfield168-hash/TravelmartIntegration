@@ -1,9 +1,10 @@
 """Машина состояний — единственное место, где разрешаются переходы между этапами.
 
-Маршрут (ТЗ «ZVERI», без руководителя отдела командируемого):
-    admin_review → director_review → office_manager → hr_processing → closed
-    + возврат director_review → admin_review (директор «Не согласовал»)
-    + терминальный rejected (админ «Не могу согласовать»)
+Маршрут (схема-«мостик» TravelMart, 2026-07-19):
+    dept_head_review → director_review → office_manager (оформление в TravelMart)
+        → hr_processing → sbis_signing
+    + возврат director_review → dept_head_review (директор «Не согласовал»)
+    + терминальный rejected (руководитель отдела «Не могу согласовать»)
 
 Жёсткие правила (раздел 5 CLAUDE.md):
     - при любом отказе комментарий ОБЯЗАТЕЛЕН;
@@ -24,11 +25,14 @@ class WorkflowError(HTTPException):
 
 
 # Какие действия разрешены на каком этапе.
-# Цепочка ТЗ v4.0: руководитель отдела → (автопроверка лимитов) → директор →
-# (авто-оформление) → HR. Офис-менеджер исключён (ТЗ v2.5).
+# Цепочка (схема-«мостик» TravelMart, 2026-07-19): руководитель отдела →
+# (автопроверка лимитов) → директор → ОФОРМЛЕНИЕ (офис-менеджер оформляет билеты
+# на сайте TravelMart и жмёт «Оформлено») → HR. При подключении API TravelMart
+# этап оформления станет автоматическим.
 ALLOWED_ACTIONS = {
     Stage.DEPT_HEAD_REVIEW: {"approve", "reject"},
     Stage.DIRECTOR_REVIEW: {"approve", "return"},
+    Stage.OFFICE_MANAGER: {"issued"},
     Stage.HR_PROCESSING: {"verified"},
 }
 
@@ -37,6 +41,7 @@ ALLOWED_ACTIONS = {
 STAGE_ROLES = {
     Stage.DEPT_HEAD_REVIEW: Role.DEPT_HEAD,
     Stage.DIRECTOR_REVIEW: Role.DIRECTOR,
+    Stage.OFFICE_MANAGER: Role.OFFICE_MANAGER,
     Stage.HR_PROCESSING: Role.HR,
 }
 
@@ -44,6 +49,7 @@ ACTION_TITLES = {
     "approve": "Согласовать",
     "reject": "Не могу согласовать",
     "return": "Не согласовать (возврат руководителю отдела)",
+    "issued": "Оформлено",
     "verified": "Проверено",
 }
 
@@ -85,6 +91,7 @@ def perform_action(db: Session, req: Request, user: User, action: str,
         "approve": _approve,
         "reject": _reject,
         "return": _return_to_dept_head,
+        "issued": _issued,
         "verified": _verified,
     }[action]
     handler(db, req, user, comment)
@@ -114,31 +121,40 @@ def _approve(db: Session, req: Request, user: User, comment: str | None):
                      + limit_note
                      + (f" Комментарий руководителя отдела: «{comment}»." if comment else ""))
     elif req.stage == Stage.DIRECTOR_REVIEW:
-        # Директор согласовал → оформление билетов АВТОМАТИЧЕСКОЕ (ТЗ v2.5,
-        # офис-менеджер исключён из цепочки), заявка сразу уходит в HR.
-        # До подключения API заказ на сайте выполняется вручную — офис-менеджеру
-        # уходит информационное письмо (временный шаг, уберём при включении API).
-        db.add(Decision(
-            request_id=req.id, stage=Stage.OFFICE_MANAGER, user_id=None,
-            user_name="Система (автоматически)", decision=Decision.TICKETS_ISSUED,
-            comment="Оформление запущено автоматически после согласования генерального директора",
-        ))
-        req.stage = Stage.HR_PROCESSING
+        # Директор согласовал → этап ОФОРМЛЕНИЯ (схема-«мостик» TravelMart, 2026-07-19):
+        # офис-менеджер оформляет билеты на сайте TravelMart и жмёт «Оформлено».
+        # При подключении API TravelMart этот шаг станет автоматическим.
+        req.stage = Stage.OFFICE_MANAGER
+        notify_stage(db, req, "office_manager",
+                     f"Заявка №{req.id}: оформите билеты в TravelMart",
+                     "Заявка согласована генеральным директором. Оформите заказ на сайте "
+                     "smart.travelmart.ru (кнопка «Перейти в TravelMart» есть в карточке заявки), "
+                     "затем нажмите в заявке кнопку «Оформлено» — она передаст заявку в HR-отдел.")
         notify_stage(db, req, "employee",
                      f"Командировка №{req.external_id or req.id}: согласована, оформляется",
-                     "Командировка согласована генеральным директором и оформляется автоматически. "
+                     "Командировка согласована генеральным директором и передана на оформление. "
                      "Билеты и ваучер на проживание (если бронировался отель) будут отправлены вам "
-                     "отдельным письмом.")
-        notify_stage(db, req, "office_manager",
-                     f"Заявка №{req.id}: оформите билеты на сайте (временный шаг до API)",
-                     "Заявка согласована генеральным директором. До подключения автоматической "
-                     "интеграции билеты нужно оформить на сайте smart.travelmart.ru вручную. "
-                     "Отмечать ничего не требуется — заявка уже передана в HR-отдел.")
-        notify_stage(db, req, "hr",
-                     f"Заявка №{req.id}: передана в HR-отдел",
-                     "Командировка согласована и оформляется. Когда билеты придут, загрузите "
-                     "2 PDF-билета и сформируйте Excel-отчёты.")
+                     "отдельным письмом после оформления.")
     log_action(db, "Согласование", f"Этап: {Stage.TITLES[req.stage]}", req.id, user)
+
+
+def _issued(db: Session, req: Request, user: User, comment: str | None):
+    """Офис-менеджер: «Оформлено» — билеты заказаны на сайте TravelMart → заявка в HR.
+
+    Билеты придут сотруднику и в HR на почту с сайта; HR загрузит 2 PDF в заявку
+    (позже — автоматически из почтового ящика, когда IT дадут доступ к Outlook)."""
+    _record(db, req, user, Decision.TICKETS_ISSUED, comment)
+    req.stage = Stage.HR_PROCESSING
+    notify_stage(db, req, "employee",
+                 f"Командировка №{req.external_id or req.id}: билеты оформлены",
+                 "Билеты по вашей командировке оформлены. Билеты и ваучер на проживание "
+                 "(если бронировался отель) придут вам на почту с сайта TravelMart.")
+    notify_stage(db, req, "hr",
+                 f"Заявка №{req.id}: передана в HR-отдел",
+                 "Билеты оформлены офис-менеджером. Когда PDF-билеты придут на почту, "
+                 "загрузите их в заявку (поля «Отправление» и «Прибытие») и сформируйте «Титул»."
+                 + (f" Комментарий офис-менеджера: «{comment}»." if comment else ""))
+    log_action(db, "Билеты оформлены", "Этап оформления пройден (TravelMart, вручную)", req.id, user)
 
 
 def _limit_summary_text(req: Request) -> str:

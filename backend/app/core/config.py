@@ -40,6 +40,33 @@ class Settings(BaseSettings):
     ONEC_USER: str = "МихайловВ"                          # логин 1С (Basic-авторизация)
     ONEC_PASSWORD: str = ""                               # пароль 1С — только в .env
     ONEC_TIMEOUT: int = 20
+    # Кто утверждает расчёт командировки в 1С (поле «Расчет утвердил» документа).
+    ONEC_APPROVER: str = "Курбатова Оксана"
+
+    # --- Вход через Active Directory (домен mfo.local, Фаза 5) ---
+    # При AD_ENABLED=true: если пароль не подошёл к локальной учётке, портал проверяет
+    # его в домене Windows (LDAP bind) и при успехе заводит пользователя автоматически
+    # с ролью «Сотрудник». Адрес сервера дать должен IT (обычно ldap://mfo.local).
+    AD_ENABLED: bool = False
+    AD_SERVER: str = "ldap://mfo.local"
+    AD_DOMAIN: str = "mfo.local"
+    AD_TIMEOUT: int = 5
+
+    # --- Авточтение почты (Путь 1): № командировки и PDF-билеты из писем TravelMart ---
+    # Программа сама читает ящик hr@ по IMAP, достаёт из письма-отбивки номер командировки
+    # и вложенные PDF-билеты, подставляет их в заявку — сотрудник не вводит ничего вручную.
+    # Пока MAIL_IMAP_ENABLED=false — чтение не запускается. Данные для включения — от IT
+    # (включённый IMAP на Exchange + пароль ящика). Порт: 993 (SSL) или 143 (STARTTLS).
+    MAIL_IMAP_ENABLED: bool = False
+    MAIL_IMAP_HOST: str = "mail.mfo.local"      # адрес почтового сервера (Exchange) — уточнить у IT
+    MAIL_IMAP_PORT: int = 993
+    MAIL_IMAP_SSL: bool = True                  # True=993/SSL, False=143/STARTTLS
+    MAIL_IMAP_USER: str = "hr@medfarmu.ru"      # ящик, который читаем
+    MAIL_IMAP_PASSWORD: str = ""                # пароль ящика — только в .env
+    MAIL_IMAP_FOLDER: str = "INBOX"
+    # Отправители писем-отбивок/билетов (через запятую); пусто = не фильтровать по отправителю.
+    MAIL_TRAVELMART_SENDERS: str = "travelmart.ru,smart.travelmart.ru,vipservice.ru,advantage"
+    MAIL_POLL_SECONDS: int = 120                # как часто опрашивать ящик (фоновая задача)
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

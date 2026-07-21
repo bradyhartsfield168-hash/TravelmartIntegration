@@ -19,10 +19,15 @@ const statusColor: Record<string, string> = {
 const NOTIFY_ROLES: { key: string; title: string; def: string }[] = [
   { key: 'dept_head', title: 'Руководитель отдела', def: 'по отделу сотрудника (из справочника)' },
   { key: 'director', title: 'Генеральный директор', def: 'nikolay.bordey@medfarmu.ru' },
+  { key: 'office_manager', title: 'Офис-менеджер (оформление билетов)', def: 'irina.yudina@medfarmu.ru' },
   { key: 'hr', title: 'HR-отдел', def: 'hr@medfarmu.ru' },
   { key: 'accounting', title: 'Бухгалтерия (финальная отбивка)', def: 'co.buh@medfarmu.ru' },
   { key: 'employee', title: 'Командируемый сотрудник', def: 'почта из заявки' },
 ]
+
+// Адрес сайта TravelMart для этапа оформления (схема-«мостик»: оформляем у них,
+// отмечаем у нас; при подключении API этот шаг станет автоматическим)
+const TRAVELMART_URL = 'https://smart.travelmart.ru'
 
 // Цвет итога проверки лимитов
 const overallColor: Record<string, string> = {
@@ -318,7 +323,19 @@ export default function RequestDetailPage() {
 
       {actions.length > 0 && (
         <Card title={`Действия на этапе «${req.stage_title}»`}>
-          <Space>
+          {req.stage === 'office_manager' && (
+            <Alert type="info" showIcon style={{ marginBottom: 12 }}
+              message="Как оформить билеты"
+              description={'1) Нажмите «Перейти в TravelMart» и оформите заказ на сайте. '
+                + '2) Вернитесь сюда и нажмите «Оформлено» — заявка перейдёт в HR-отдел. '
+                + 'Билеты придут на почту сотруднику и в HR с сайта TravelMart.'} />
+          )}
+          <Space wrap>
+            {req.stage === 'office_manager' && (
+              <Button href={TRAVELMART_URL} target="_blank" rel="noopener noreferrer">
+                Перейти в TravelMart ↗
+              </Button>
+            )}
             {actions.map((a) => (
               <Button key={a.action} type="primary" danger={dangerActions.has(a.action)}
                 onClick={() => { setModal(a); setComment('') }}>
@@ -580,8 +597,16 @@ export default function RequestDetailPage() {
         {modal?.action === 'approve' && req.stage === 'director_review' && (
           <Alert type="warning" showIcon style={{ marginBottom: 12 }}
             message="Вы уверены в согласовании командировки?"
-            description="После вашего согласия командировка будет оформлена автоматически,
-              а билеты и ваучер на проживание (если оформлялся отель) будут отправлены сотруднику." />
+            description="После вашего согласия заявка перейдёт офис-менеджеру для оформления
+              билетов в TravelMart. Билеты и ваучер на проживание (если оформлялся отель)
+              будут отправлены сотруднику после оформления." />
+        )}
+        {modal?.action === 'issued' && (
+          <Alert type="warning" showIcon style={{ marginBottom: 12 }}
+            message="Подтвердите: заказ оформлен на сайте TravelMart"
+            description={'Нажимайте «Оформлено» только после того, как билеты (и отель, если '
+              + 'бронировался) действительно оформлены на сайте. Заявка перейдёт в HR-отдел, '
+              + 'сотрудник получит уведомление.'} />
         )}
         {modal?.action === 'verified' && (
           <Alert type="warning" showIcon style={{ marginBottom: 12 }}
