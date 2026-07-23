@@ -1,4 +1,6 @@
 """Настройки приложения. Значения берутся из файла .env (секреты — только там)."""
+import secrets
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -7,8 +9,10 @@ class Settings(BaseSettings):
     # Для перехода достаточно поменять эту строку в .env.
     DATABASE_URL: str = "sqlite:///./mfo.db"
 
-    # Ключ для подписи JWT-токенов (пропусков). В бою — длинная случайная строка в .env.
-    SECRET_KEY: str = "dev-secret-key-заменить-в-бою"
+    # Ключ для подписи JWT-токенов (пропусков). В бою задаётся в .env стабильным
+    # значением (одна длинная случайная строка). Если .env нет — генерируем случайный
+    # ключ на каждый запуск: подделать пропуск нельзя, но при перезапуске все входят заново.
+    SECRET_KEY: str = secrets.token_urlsafe(48)
     TOKEN_LIFETIME_HOURS: int = 12
 
     # Временный пароль автоматически заводимых штатных пользователей (до Active Directory).

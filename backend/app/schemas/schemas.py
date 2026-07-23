@@ -1,7 +1,11 @@
 """Схемы запросов/ответов API (что принимаем и что отдаём наружу)."""
 from datetime import datetime, date
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+# Допустимые значения (см. CLAUDE.md разделы 1а и 2.1)
+PAYERS = {"МФД", "МФО", "ИП Бордей"}
+TRIP_COMPOSITIONS = {"только билеты", "только отель", "билеты и отель"}
 
 
 # --- Пользователи и вход ---
@@ -51,6 +55,20 @@ class RequestCreateIn(BaseModel):
     transport_cost: float | None = None       # стоимость билетов, ₽
     accommodation_cost: float | None = None   # стоимость проживания за сутки, ₽
     over_limit_comment: str | None = None     # обязателен, если есть превышение лимитов
+
+    @field_validator("payer")
+    @classmethod
+    def _check_payer(cls, v: str | None) -> str | None:
+        if v is not None and v not in PAYERS:
+            raise ValueError(f"Недопустимый плательщик. Разрешено: {', '.join(sorted(PAYERS))}")
+        return v
+
+    @field_validator("trip_composition")
+    @classmethod
+    def _check_trip_composition(cls, v: str | None) -> str | None:
+        if v is not None and v not in TRIP_COMPOSITIONS:
+            raise ValueError(f"Недопустимый состав поездки. Разрешено: {', '.join(sorted(TRIP_COMPOSITIONS))}")
+        return v
 
 
 class DecisionOut(BaseModel):

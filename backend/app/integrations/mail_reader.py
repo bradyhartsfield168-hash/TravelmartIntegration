@@ -18,7 +18,6 @@ import email
 import imaplib
 import re
 from dataclasses import dataclass, field
-from datetime import date
 from email.header import decode_header, make_header
 from email.message import Message
 from pathlib import Path
@@ -40,8 +39,6 @@ class ParsedMail:
     subject: str
     trip_number: str | None = None          # № командировки с сайта (external_id)
     budget: str | None = None               # бюджет командировки, напр. «10 149 ₽»
-    date_start: date | None = None
-    date_end: date | None = None
     employee_email: str | None = None
     pdfs: list[tuple[str, bytes]] = field(default_factory=list)  # [(имя_файла, содержимое)]
     body_text: str = ""
@@ -101,12 +98,11 @@ def _sender_matches(from_addr: str) -> bool:
 _RE_TRIP_NUMBER = re.compile(r"(?:командировк\w*|поездк\w*)\D{0,20}?(\d{6,8})", re.IGNORECASE)
 _RE_TRIP_NUMBER_FALLBACK = re.compile(r"№\s*(\d{6,8})")
 _RE_BUDGET = re.compile(r"([\d\s]{3,})\s*(?:₽|руб)", re.IGNORECASE)
-_RE_DATE = re.compile(r"(\d{2})[.\-/](\d{2})[.\-/](\d{4})")
 _RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 
 
 def _parse_body(text: str) -> dict:
-    """Достаёт из текста письма номер командировки, бюджет, даты (best-effort)."""
+    """Достаёт из текста письма номер командировки и бюджет (best-effort)."""
     out: dict = {}
     m = _RE_TRIP_NUMBER.search(text) or _RE_TRIP_NUMBER_FALLBACK.search(text)
     if m:
@@ -114,15 +110,6 @@ def _parse_body(text: str) -> dict:
     m = _RE_BUDGET.search(text)
     if m:
         out["budget"] = re.sub(r"\s+", " ", m.group(1)).strip() + " ₽"
-    dates = []
-    for d, mth, y in _RE_DATE.findall(text):
-        try:
-            dates.append(date(int(y), int(mth), int(d)))
-        except ValueError:
-            pass
-    if dates:
-        out["date_start"] = min(dates)
-        out["date_end"] = max(dates)
     return out
 
 
@@ -176,8 +163,6 @@ def fetch_travelmart_messages(mark_seen: bool = False, limit: int = 50) -> list[
             data = _parse_body(subject + "\n" + body)
             parsed.trip_number = data.get("trip_number")
             parsed.budget = data.get("budget")
-            parsed.date_start = data.get("date_start")
-            parsed.date_end = data.get("date_end")
             em = _RE_EMAIL.search(body)
             parsed.employee_email = em.group(0) if em else None
             result.append(parsed)
@@ -301,4 +286,4 @@ if __name__ == "__main__":  # python -m app.integrations.mail_reader
         for m in fetch_travelmart_messages(mark_seen=False):
             print(f"  • от {m.from_addr[:40]:40s} | тема: {m.subject[:50]}")
             print(f"    № командировки: {m.trip_number} | бюджет: {m.budget} | "
-                  f"даты: {m.date_start}–{m.date_end} | PDF: {len(m.pdfs)}")
+                  f"PDF: {len(m.pdfs)}")

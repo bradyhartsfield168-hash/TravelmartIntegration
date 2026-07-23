@@ -32,10 +32,13 @@ def check(name, cond, extra=""):
 db = SessionLocal()
 director = db.query(User).filter(User.email == "nikolay.bordey@medfarmu.ru").first()
 dept_head_user = db.query(User).filter(User.email == "dept.head@medfarmu.ru").first()
+office_manager = db.query(User).filter(User.email == "irina.yudina@medfarmu.ru").first()
 hr = db.query(User).filter(User.email == "hr@medfarmu.ru").first()
 
 d1 = date.today() + timedelta(days=5)
 d2 = d1 + timedelta(days=2)
+
+created_ids = []  # id всех созданных заявок — для уборки в конце
 
 
 print("\n=== 1. Автопроверка лимитов (движок) ===")
@@ -72,6 +75,7 @@ data = RequestCreateIn(
     transport_class="купе", accommodation_cost=5000)
 out = create_request(data, db, director)
 req1_id = out["id"]
+created_ids.append(req1_id)
 check("этап = руководитель отдела", out["stage"] == Stage.DEPT_HEAD_REVIEW, out["stage"])
 check("руководитель определён = Виноградов",
       out["dept_head_name"] == "Виноградов Алексей Евгеньевич", out["dept_head_name"])
@@ -86,6 +90,7 @@ data = RequestCreateIn(
     purpose="Обучение", transport_type="авиа", transport_class="эконом",
     accommodation_cost=6000)
 out = create_request(data, db, director)
+created_ids.append(out["id"])
 check("этап = сразу директор (руководитель отдела)",
       out["stage"] == Stage.DIRECTOR_REVIEW, out["stage"])
 
@@ -104,13 +109,14 @@ except HTTPException as e:
 # теперь с комментарием
 data.over_limit_comment = "Не было мест в купе, согласовано устно с директором"
 out = create_request(data, db, director)
+created_ids.append(out["id"])
 check("с комментарием — заявка создана", out["id"] is not None)
 check("снимок лимитов = превышение", out["limit_result"]["overall"] == "exceeded",
       out["limit_result"]["overall"])
 check("комментарий к превышению сохранён", bool(out["over_limit_comment"]))
 
 
-print("\n=== 5. Прохождение цепочки: руководитель → директор → HR ===")
+print("\n=== 5. Прохождение цепочки: руководитель → директор → оформление → HR ===")
 # руководитель отдела согласует заявку №1
 out = do_action(req1_id, ActionIn(action="approve", expected_stage=Stage.DEPT_HEAD_REVIEW),
                 db, dept_head_user)
@@ -123,13 +129,17 @@ try:
     check("руководитель НЕ может решать за директора", False, "исключения не было")
 except HTTPException as e:
     check("руководитель НЕ может решать за директора (403)", e.status_code == 403, e.status_code)
-# директор согласует → авто-оформление → HR
+# директор согласует → этап оформления (офис-менеджер), НЕ сразу HR (схема-«мостик» TravelMart)
 out = do_action(req1_id, ActionIn(action="approve", expected_stage=Stage.DIRECTOR_REVIEW),
                 db, director)
-check("после согласования директора → HR (авто-оформление)",
-      out["stage"] == Stage.HR_PROCESSING, out["stage"])
+check("после согласования директора → оформление (office_manager)",
+      out["stage"] == Stage.OFFICE_MANAGER, out["stage"])
+# офис-менеджер жмёт «Оформлено» → заявка в HR
+out = do_action(req1_id, ActionIn(action="issued", expected_stage=Stage.OFFICE_MANAGER),
+                db, office_manager)
+check("после «Оформлено» → HR", out["stage"] == Stage.HR_PROCESSING, out["stage"])
 decs = [d.decision for d in out["decisions"]]
-check("есть авто-отметка «командировка оформлена»",
+check("есть отметка «командировка оформлена»",
       Decision.TICKETS_ISSUED in decs, decs)
 
 
@@ -140,6 +150,7 @@ data = RequestCreateIn(
     transport_type="авиа", transport_class="эконом", accommodation_cost=5000)
 out = create_request(data, db, director)
 rid = out["id"]
+created_ids.append(rid)
 head_stage = out["stage"]
 do_action(rid, ActionIn(action="approve", expected_stage=head_stage), db, dept_head_user)
 out = do_action(rid, ActionIn(action="return", comment="Перенесите на след. неделю",
@@ -147,6 +158,17 @@ out = do_action(rid, ActionIn(action="return", comment="Перенесите н�
 check("возврат директором → снова к руководителю отдела",
       out["stage"] == Stage.DEPT_HEAD_REVIEW, out["stage"])
 check("пометка «возвращена директором»", out["returned_by_director"] is True)
+
+# уборка: удаляем все созданные тестом заявки и их решения
+for _id in created_ids:
+    req = db.get(Request, _id)
+    if req is None:
+        continue
+    for d in req.decisions:
+        db.delete(d)
+    db.query(Request).filter_by(id=_id).delete()
+db.commit()
+print(f"\n(тестовые заявки удалены: {created_ids})")
 
 db.close()
 print(f"\n===== ИТОГ: {ok} OK, {fail} FAIL =====")

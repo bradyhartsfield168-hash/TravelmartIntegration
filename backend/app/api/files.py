@@ -3,7 +3,7 @@
 Порядок работы HR (раздел 3 CLAUDE.md):
 1) загрузить 2 PDF в поля «Отправление» и «Прибытие» (система сама проверит по маршруту
    внутри билетов, какой из них какой — имена и порядок файлов могут быть перепутаны);
-2) ввести «Цель поездки» и выбрать тип (МФД → Титул+UCMS, МФО → Титул);
+2) выбрать тип (МФД / МФО) — формируется единый отчёт «Титул»;
 3) система формирует Excel — их можно скачать;
 4) после этого HR может закрыть согласование.
 """
@@ -31,17 +31,13 @@ FILE_TITLES = {
     FileRecord.PDF_DEPARTURE: "PDF-билет: выезд из Москвы (отправление)",
     FileRecord.PDF_ARRIVAL: "PDF-билет: возвращение в Москву (прибытие)",
     FileRecord.EXCEL_TITUL: "Excel-отчёт «Титул»",
-    FileRecord.EXCEL_UCMS: "Excel-отчёт «UCMS»",
 }
 
-EXCEL_TYPES = (FileRecord.EXCEL_TITUL, FileRecord.EXCEL_UCMS)
+EXCEL_TYPES = (FileRecord.EXCEL_TITUL,)
 
 
 class ReportGenIn(BaseModel):
     trip_type: str = Field(pattern="^(МФД|МФО)$")   # что формировать
-    # Цель поездки выбирает сотрудник при создании заявки (ТЗ v2.5);
-    # поле оставлено на случай уточнения цели HR-отделом.
-    purpose: str | None = Field(default=None, max_length=500)
 
 
 def _get_request(db: Session, request_id: int) -> Request:
@@ -172,16 +168,16 @@ def generate_excel(request_id: int, data: ReportGenIn,
 
     trip = analyze_pair(pdfs[FileRecord.PDF_DEPARTURE].path, pdfs[FileRecord.PDF_ARRIVAL].path)
 
-    # Цель: из заявки (выбрал сотрудник при создании); HR может уточнить своим значением
-    purpose = (data.purpose or "").strip() or (req.purpose or "").strip()
+    # Цель поездки — из заявки (выбрал сотрудник при создании)
+    purpose = (req.purpose or "").strip()
     if len(purpose) < 3:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             "Не указана цель поездки — заполните её в заявке.")
 
     generated = generate_reports(req, trip, data.trip_type, purpose,
                                  _request_dir(req))
-    type_map = {"титул": FileRecord.EXCEL_TITUL, "ucms": FileRecord.EXCEL_UCMS}
-    # если раньше формировали UCMS, а теперь тип МФО — старый UCMS убираем
+    type_map = {"титул": FileRecord.EXCEL_TITUL}
+    # старые Excel убираем перед повторным формированием
     for ftype in EXCEL_TYPES:
         old = db.scalars(select(FileRecord).where(
             FileRecord.request_id == req.id, FileRecord.file_type == ftype)).all()

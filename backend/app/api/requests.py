@@ -127,6 +127,12 @@ def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             "Дата прибытия не может быть раньше даты выбытия")
 
+    # № командировки с сайта должен быть уникален (NULL допускается многократно).
+    if data.external_id and db.scalar(
+            select(Request).where(Request.external_id == data.external_id)):
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"Заявка с номером {data.external_id} уже существует")
+
     # Организация сотрудника — из плательщика (МФД/МФО), если указан.
     org = data.payer if data.payer in ("МФД", "МФО") else None
     employee = find_employee(db, data.employee_name, org)

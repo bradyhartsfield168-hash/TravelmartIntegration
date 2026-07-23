@@ -112,27 +112,3 @@ def create_trip_in_1c(req, employee=None) -> dict:
     except Exception as exc:  # сеть, таймаут, неверный ответ
         return {"ok": False, "error": str(exc),
                 "status": f"Нет связи с 1С: {exc.__class__.__name__}"}
-
-
-def delete_trip_in_1c(number: str) -> dict:
-    """Помечает на удаление документ «Командировка» в 1С по его номеру.
-
-    Используется для уборки тестовых документов; в боевом потоке не вызывается.
-    """
-    if not settings.ONEC_ENABLED:
-        return {"ok": False, "skipped": True, "status": "1С не подключена (ONEC_ENABLED=false)."}
-    try:
-        data = _post({"op": "delete", "number": number})
-        if data.get("ok"):
-            return {"ok": True, "deleted": data.get("deleted", 0),
-                    "status": f"Командировка №{number} помечена на удаление в 1С "
-                              f"(документов: {data.get('deleted', 0)})."}
-        return {"ok": False, "error": data.get("error"),
-                "status": f"1С не удалила командировку №{number}: {data.get('error')}"}
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:300]
-        return {"ok": False, "error": detail,
-                "status": f"Ошибка 1С при удалении (HTTP {exc.code}): {detail}"}
-    except Exception as exc:
-        return {"ok": False, "error": str(exc),
-                "status": f"Нет связи с 1С: {exc.__class__.__name__}"}

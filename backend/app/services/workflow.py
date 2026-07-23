@@ -207,7 +207,7 @@ def _verified(db: Session, req: Request, user: User, comment: str | None):
 
     has_excel = db.scalar(select(FileRecord.id).where(
         FileRecord.request_id == req.id,
-        FileRecord.file_type.in_([FileRecord.EXCEL_TITUL, FileRecord.EXCEL_UCMS]))) is not None
+        FileRecord.file_type == FileRecord.EXCEL_TITUL)) is not None
     if not has_excel:
         raise WorkflowError(
             "Нельзя нажать «Проверено»: сначала загрузите 2 PDF-билета и сформируйте отчёт "

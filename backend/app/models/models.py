@@ -181,7 +181,6 @@ class FileRecord(Base):
     PDF_DEPARTURE = "pdf_билет_отправление"
     PDF_ARRIVAL = "pdf_билет_прибытие"
     EXCEL_TITUL = "excel_титул"
-    EXCEL_UCMS = "excel_ucms"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     request_id: Mapped[int] = mapped_column(ForeignKey("requests.id"), index=True)

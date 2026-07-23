@@ -63,10 +63,7 @@ class TripDates:
 
 def _undouble(text: str) -> str:
     """«ММоосскквваа» → «Москва». Если текст не удвоен — возвращаем как есть."""
-    if len(text) >= 4 and len(text) % 2 == 0 and all(
-            text[i] == text[i + 1] for i in range(0, len(text), 2)):
-        return text[::2]
-    return text
+    return text[::2] if _is_doubled(text) else text
 
 
 def _is_doubled(text: str) -> bool:

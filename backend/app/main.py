@@ -36,6 +36,11 @@ with engine.connect() as _conn:
         _safe_exec(_conn, f"ALTER TABLE requests ADD COLUMN {_col}")
     # Старые заявки с этапа админ. отдела переводим на руководителя отдела.
     _safe_exec(_conn, "UPDATE requests SET stage='dept_head_review' WHERE stage='admin_review'")
+    # Уникальность № командировки с сайта (NULL разрешён многократно — частичный индекс).
+    # Если в текущей базе уже есть дубли — индекс не создастся (ошибку глотаем),
+    # останется прикладная проверка в create_request.
+    _safe_exec(_conn, "CREATE UNIQUE INDEX IF NOT EXISTS ux_requests_external_id "
+                      "ON requests(external_id) WHERE external_id IS NOT NULL")
 
 # Заводим штатных пользователей (регистрации в сервисе нет — см. services/seed.py)
 from app.models.db import SessionLocal  # noqa: E402
