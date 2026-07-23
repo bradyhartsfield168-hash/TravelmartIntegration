@@ -96,8 +96,6 @@ def limit_preview(data: RequestCreateIn, db: Session = Depends(get_db),
     from app.services.employees import find_employee, resolve_dept_head
     from app.services.limits import check_limits, OVERALL_TITLES
 
-    if user.role == Role.EMPLOYEE:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Недоступно для роли «Сотрудник».")
     org = data.payer if data.payer in ("МФД", "МФО") else None
     employee = find_employee(db, data.employee_name, org)
     category = employee.category if employee else Employee.CAT_STAFF
@@ -124,13 +122,11 @@ def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
     заявка идёт сразу генеральному директору.
     """
     from app.models.models import Employee
-    from app.services.employees import find_employee, resolve_dept_head, find_user_by_name
+    from app.services.employees import (find_employee, resolve_dept_head, find_user_by_name,
+                                        normalize_name, resolve_traveler_email)
+    from app.services.visibility import viewer_department
     from app.services.limits import check_limits
 
-    if user.role == Role.EMPLOYEE:
-        raise HTTPException(status.HTTP_403_FORBIDDEN,
-                            "Сотрудники создают командировки на сайте smart.travelmart.ru — "
-                            "в этой программе заявки заводят участники согласования.")
     if data.date_end < data.date_start:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             "Дата прибытия не может быть раньше даты выбытия")
@@ -141,9 +137,27 @@ def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
         raise HTTPException(status.HTTP_409_CONFLICT,
                             f"Заявка с номером {data.external_id} уже существует")
 
+    # --- Кто командируемый и его почта (модуль 3) ---
     # Организация сотрудника — из плательщика (МФД/МФО), если указан.
     org = data.payer if data.payer in ("МФД", "МФО") else None
-    employee = find_employee(db, data.employee_name, org)
+    if user.role == Role.EMPLOYEE:
+        # сотрудник создаёт только за себя — ФИО и почту берём из его учётки
+        traveler_name = user.full_name
+        traveler_email = user.email
+    else:
+        traveler_name = (data.employee_name or "").strip()
+        if len(traveler_name) < 3:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                "Укажите ФИО командируемого сотрудника.")
+        if user.role == Role.DEPT_HEAD and normalize_name(traveler_name) != normalize_name(user.full_name):
+            emp_chk = find_employee(db, traveler_name, org)
+            my_dept = viewer_department(db, user)
+            if not (emp_chk and emp_chk.department and my_dept and emp_chk.department == my_dept):
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                    "Руководитель может создавать заявки только за сотрудников своего отдела.")
+        traveler_email = resolve_traveler_email(db, traveler_name)
+
+    employee = find_employee(db, traveler_name, org)
     category = employee.category if employee else Employee.CAT_STAFF
 
     # --- Автопроверка лимитов ---
@@ -173,7 +187,8 @@ def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
     start_stage = Stage.DEPT_HEAD_REVIEW if head else Stage.DIRECTOR_REVIEW
 
     req = Request(
-        **data.model_dump(exclude={"over_limit_comment"}),
+        **data.model_dump(exclude={"over_limit_comment", "employee_name", "employee_email"}),
+        employee_name=traveler_name, employee_email=traveler_email,
         created_by=user.id, stage=start_stage,
         employee_id=employee.id if employee else None,
         dept_head_name=dept_head_name, dept_head_email=dept_head_email,
