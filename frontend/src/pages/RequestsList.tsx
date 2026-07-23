@@ -18,7 +18,7 @@ export default function RequestsList() {
   const navigate = useNavigate()
   const me: User | null = JSON.parse(localStorage.getItem('user') ?? 'null')
   const role = me?.role
-  const canCreate = role !== 'employee'
+  const canCreate = true  // модуль 3: создают все роли (сотрудник — за себя)
   const hasQueue = role === 'dept_head' || role === 'director'
   const hasAll = role === 'dept_head' || role === 'hr' || role === 'office_manager'
   const allTabLabel = role === 'dept_head' ? 'Заявки отдела' : 'Все заявки'

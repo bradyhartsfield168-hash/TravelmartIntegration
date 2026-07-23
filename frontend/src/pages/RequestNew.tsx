@@ -13,7 +13,6 @@ import { SceneOfficeWide } from '../scenes'
 interface FormValues {
   external_id?: string
   employee_name: string
-  employee_email?: string
   employee_phone?: string
   destination_country: string
   destination_city: string
@@ -61,6 +60,9 @@ export default function RequestNew() {
   const [loading, setLoading] = useState(false)
   const { message } = AntdApp.useApp()
 
+  const me = JSON.parse(localStorage.getItem('user') ?? 'null') as { role?: string; full_name?: string } | null
+  const isEmployee = me?.role === 'employee'
+
   // Состояние «окна сверки лимитов»
   const [checkOpen, setCheckOpen] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -101,7 +103,6 @@ export default function RequestNew() {
   const onFinish = async (v: FormValues) => {
     const payload: Record<string, unknown> = {
       ...v,
-      employee_email: v.employee_email?.trim() || undefined,
       dates: undefined,
       date_start: v.dates[0].format('YYYY-MM-DD'),
       date_end: v.dates[1].format('YYYY-MM-DD'),
@@ -163,22 +164,17 @@ export default function RequestNew() {
           </Space>
         } />
       <Form<FormValues> layout="vertical" onFinish={onFinish}
-        initialValues={{ destination_country: 'Россия', trip_composition: 'билеты и отель' }}>
+        initialValues={{ destination_country: 'Россия', trip_composition: 'билеты и отель',
+                         ...(isEmployee ? { employee_name: me?.full_name } : {}) }}>
         <Row gutter={16}>
           <Col span={12}>
             <Form.Item name="employee_name" label="ФИО командируемого сотрудника"
-              rules={[{ required: true, min: 3, message: 'Укажите ФИО' }]}>
-              <Input placeholder="Антипов Степан Александрович" />
+              rules={[{ required: true, min: 3, message: 'Укажите ФИО' }]}
+              tooltip={isEmployee ? 'Заявка создаётся на вас' : 'Почта подтянется автоматически по ФИО'}>
+              <Input placeholder="Антипов Степан Александрович" disabled={isEmployee} />
             </Form.Item>
           </Col>
-          <Col span={6}>
-            <Form.Item name="employee_email" label="Почта сотрудника"
-              rules={[{ type: 'email', message: 'Некорректная почта',
-                transform: (v) => String(v ?? '').trim() }]}>
-              <Input placeholder="name@medfarmu.ru" />
-            </Form.Item>
-          </Col>
-          <Col span={6}>
+          <Col span={12}>
             <Form.Item name="employee_phone" label="Телефон">
               <Input placeholder="+7..." />
             </Form.Item>
