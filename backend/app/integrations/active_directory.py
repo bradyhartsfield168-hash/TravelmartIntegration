@@ -67,3 +67,37 @@ def ad_authenticate(email: str, password: str) -> dict | None:
     except Exception:
         return None  # сервер AD недоступен — вход через AD просто не сработает
     return None
+
+
+def ad_lookup_email(full_name: str) -> str | None:
+    """Ищет корпоративную почту сотрудника по ФИО в каталоге AD через сервисную учётку.
+
+    Возвращает email или None: если AD выключен, не задана сервисная учётка, сервер недоступен
+    или сотрудник не найден. Ничего не выбрасывает.
+    """
+    if not (settings.AD_ENABLED and settings.AD_LOOKUP_USER and settings.AD_LOOKUP_PASSWORD):
+        return None
+    name = (full_name or "").strip()
+    if not name:
+        return None
+    try:
+        import ldap3
+    except ImportError:
+        return None
+    try:
+        server = ldap3.Server(settings.AD_SERVER, connect_timeout=settings.AD_TIMEOUT)
+        conn = ldap3.Connection(server, user=settings.AD_LOOKUP_USER,
+                                password=settings.AD_LOOKUP_PASSWORD,
+                                authentication=ldap3.SIMPLE, receive_timeout=settings.AD_TIMEOUT)
+        if not conn.bind():
+            return None
+        base_dn = ",".join(f"DC={p}" for p in settings.AD_DOMAIN.split(".") if p)
+        # экранируем спецсимволы ФИО для LDAP-фильтра
+        safe = (name.replace("\\", "\\5c").replace("(", "\\28")
+                    .replace(")", "\\29").replace("*", "\\2a"))
+        conn.search(base_dn, f"(&(objectClass=user)(displayName={safe}))", attributes=["mail"])
+        email = str(conn.entries[0].mail or "") or None if conn.entries else None
+        conn.unbind()
+        return email
+    except Exception:
+        return None
