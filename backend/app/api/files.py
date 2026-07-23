@@ -24,6 +24,7 @@ from app.services.audit import log_action
 from app.services.excel_service import generate_reports, STORAGE_DIR
 from app.services.notify import plan_email
 from app.services.pdf_service import analyze_pair
+from app.services.visibility import can_view, viewer_department, request_department
 
 router = APIRouter(prefix="/api/requests", tags=["Файлы и отчёты"])
 
@@ -230,9 +231,11 @@ def generate_excel(request_id: int, data: ReportGenIn,
 @router.get("/{request_id}/files")
 def list_files(request_id: int, db: Session = Depends(get_db),
                user: User = Depends(get_current_user)):
+    req = _get_request(db, request_id)
+    if not can_view(user, req, viewer_department(db, user), request_department(db, req)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Эта заявка вне вашего доступа")
     if user.role == Role.EMPLOYEE:
         return []  # сотруднику файлы не показываем (билеты он получает письмом)
-    req = _get_request(db, request_id)
     return _files_out(db, req)
 
 
@@ -262,7 +265,9 @@ def download_file(request_id: int, file_id: int, db: Session = Depends(get_db),
     if user.role == Role.EMPLOYEE:
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "Файлы доступны только участникам согласования.")
-    _get_request(db, request_id)
+    req = _get_request(db, request_id)
+    if not can_view(user, req, viewer_department(db, user), request_department(db, req)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Эта заявка вне вашего доступа")
     rec = db.get(FileRecord, file_id)
     if rec is None or rec.request_id != request_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Файл не найден")

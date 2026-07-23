@@ -117,6 +117,17 @@ do_action(oa2["id"], ActionIn(action="approve", expected_stage=Stage.DEPT_HEAD_R
 res = do_action(oa2["id"], ActionIn(action="approve", expected_stage=Stage.DIRECTOR_REVIEW), db, dir_user)
 check("после действия директора ответ отдаётся (не 403)", res["stage"] == Stage.OFFICE_MANAGER, res["stage"])
 
+print("\n=== Под-ресурсы чужой заявки закрыты ===")
+from app.api.requests import get_audit, get_notifications, available_actions
+from app.api.files import list_files
+for fn_name, fn in [("журнал действий", get_audit), ("журнал писем", get_notifications),
+                    ("кнопки", available_actions), ("файлы", list_files)]:
+    try:
+        fn(oa["id"], db, alien)
+        check(f"посторонний НЕ получает {fn_name} чужой заявки", False, "не было исключения")
+    except HTTPException as e:
+        check(f"посторонний → 403 на {fn_name}", e.status_code == 403, e.status_code)
+
 # Уборка
 from app.models.models import Request as _R
 for _id in created:

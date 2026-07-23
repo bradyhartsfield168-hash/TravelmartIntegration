@@ -18,6 +18,12 @@ from app.services.visibility import (
 router = APIRouter(prefix="/api/requests", tags=["Заявки"])
 
 
+def _require_view(db: Session, user: User, req: Request) -> None:
+    """403, если заявка вне охвата вошедшего (для под-ресурсов заявки)."""
+    if not can_view(user, req, viewer_department(db, user), request_department(db, req)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Эта заявка вне вашего доступа")
+
+
 def _request_out(req: Request) -> dict:
     return {
         "id": req.id, "external_id": req.external_id,
@@ -263,6 +269,10 @@ def available_actions(request_id: int, db: Session = Depends(get_db),
     req = db.get(Request, request_id)
     if req is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+    # Директор — полный доступ к кнопкам на любом этапе (ТЗ v2.5), поэтому охват
+    # (can_view) для него здесь не проверяем — иначе не сможет действовать вне director_review.
+    if user.role != Role.DIRECTOR:
+        _require_view(db, user, req)
     required_role = STAGE_ROLES.get(req.stage)
     if required_role and user.role not in (required_role, Role.DIRECTOR):
         return {"stage": req.stage, "actions": []}
@@ -317,6 +327,10 @@ def set_notify_emails(request_id: int, data: dict[str, list[str]],
 def get_audit(request_id: int, db: Session = Depends(get_db),
               user: User = Depends(get_current_user)):
     """Журнал действий по заявке (только для участников согласования)."""
+    req = db.get(Request, request_id)
+    if req is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+    _require_view(db, user, req)
     if user.role == Role.EMPLOYEE:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Журнал доступен только участникам согласования")
     rows = db.scalars(select(AuditLog).where(AuditLog.request_id == request_id)
@@ -329,6 +343,10 @@ def get_audit(request_id: int, db: Session = Depends(get_db),
 def get_notifications(request_id: int, db: Session = Depends(get_db),
                       user: User = Depends(get_current_user)):
     """Журнал писем по заявке (только для участников согласования)."""
+    req = db.get(Request, request_id)
+    if req is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+    _require_view(db, user, req)
     if user.role == Role.EMPLOYEE:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Журнал доступен только участникам согласования")
     rows = db.scalars(select(Notification).where(Notification.request_id == request_id)
