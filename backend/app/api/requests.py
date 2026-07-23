@@ -291,6 +291,7 @@ def set_notify_emails(request_id: int, data: dict[str, list[str]],
     req = db.get(Request, request_id)
     if req is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+    _require_view(db, user, req)  # нельзя менять получателей чужой (вне охвата) заявки
     allowed_keys = set(ROLE_TITLES)
     cleaned: dict[str, list[str]] = {}
     for key, emails in data.items():
