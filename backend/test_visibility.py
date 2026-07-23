@@ -61,6 +61,71 @@ check("заявка отдела в очереди руководителя", in
 check("заявка на этапе директора в его очереди", in_queue(director, r_other, None, None) is True)
 check("у HR очереди нет", in_queue(hr, r_other, None, None) is False)
 
+print("\n=== Интеграция: список и карточка через API ===")
+from app.api.requests import list_requests, get_request, create_request, do_action
+from app.schemas.schemas import RequestCreateIn, ActionIn
+from fastapi import HTTPException
+
+# Директор создаёт 2 заявки: одну на сотрудника отдела Виноградова, одну на чужого
+created = []
+data_a = RequestCreateIn(employee_name="Антипов Степан Александрович", payer="МФД",
+    employee_email="antipov@medfarmu.ru", destination_city="Санкт-Петербург",
+    date_start=d1, date_end=d2, purpose="Решение рабочих вопросов",
+    trip_composition="билеты и отель", transport_type="ж/д", transport_class="купе",
+    accommodation_cost=5000)
+dir_user = db.query(User).filter(User.email == "nikolay.bordey@medfarmu.ru").first()
+hr_user = db.query(User).filter(User.email == "hr@medfarmu.ru").first()
+oa = create_request(data_a, db, dir_user); created.append(oa["id"])
+
+# Пользователь-руководитель с ФИО из справочника (чтобы отдел определился)
+head_user = db.query(User).filter(User.full_name == "Виноградов Алексей Евгеньевич").first()
+if head_user is None:
+    from app.core.security import hash_password
+    head_user = User(full_name="Виноградов Алексей Евгеньевич", email="vino.head@medfarmu.ru",
+                     role=Role.DEPT_HEAD, password_hash=hash_password("x"))
+    db.add(head_user); db.commit(); db.refresh(head_user)
+
+lst_hr = list_requests(db, hr_user)
+check("HR видит созданную заявку", any(r["id"] == oa["id"] for r in lst_hr))
+row = next(r for r in lst_hr if r["id"] == oa["id"])
+check("в списке есть поле department", "department" in row)
+check("в списке есть is_mine/in_my_queue", "is_mine" in row and "in_my_queue" in row)
+
+lst_head = list_requests(db, head_user)
+check("руководитель видит заявку своего отдела", any(r["id"] == oa["id"] for r in lst_head))
+row_h = next(r for r in lst_head if r["id"] == oa["id"])
+check("для руководителя заявка отдела на его этапе — в очереди", row_h["in_my_queue"] is True)
+
+# Сотрудник-чужак не видит и получает 403 на карточке
+stranger = db.query(User).filter(User.email == "irina.yudina@medfarmu.ru").first()  # офис-менеджер видит всё
+# возьмём роль employee: используем staff-пользователя не из этой заявки
+alien = User(full_name="Посторонний Человек", email="alien@medfarmu.ru", role=Role.EMPLOYEE,
+             password_hash="x")
+db.add(alien); db.commit(); db.refresh(alien)
+lst_alien = list_requests(db, alien)
+check("посторонний сотрудник не видит чужую в списке", all(r["id"] != oa["id"] for r in lst_alien))
+try:
+    get_request(oa["id"], db, alien)
+    check("посторонний НЕ открывает чужую карточку", False, "не было исключения")
+except HTTPException as e:
+    check("посторонний получает 403 на чужой карточке", e.status_code == 403, e.status_code)
+
+# Действие возвращает деталь даже если после перехода заявка вне охвата актора
+# (директор согласует свою очередь → office_manager; ответ не должен упасть 403)
+oa2 = create_request(data_a, db, dir_user); created.append(oa2["id"])
+do_action(oa2["id"], ActionIn(action="approve", expected_stage=Stage.DEPT_HEAD_REVIEW), db, head_user)
+res = do_action(oa2["id"], ActionIn(action="approve", expected_stage=Stage.DIRECTOR_REVIEW), db, dir_user)
+check("после действия директора ответ отдаётся (не 403)", res["stage"] == Stage.OFFICE_MANAGER, res["stage"])
+
+# Уборка
+from app.models.models import Request as _R
+for _id in created:
+    r = db.get(_R, _id)
+    if r:
+        for d in r.decisions: db.delete(d)
+        db.delete(r)
+db.delete(alien); db.commit()
+
 db.close()
 print(f"\nИТОГО: OK={ok}, FAIL={fail}")
 sys.exit(1 if fail else 0)

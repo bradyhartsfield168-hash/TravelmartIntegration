@@ -12,6 +12,8 @@ from app.schemas.schemas import (
 from app.services.audit import log_action
 from app.services.notify import notify_stage, ROLE_EMAILS, ROLE_TITLES
 from app.services.workflow import perform_action, ALLOWED_ACTIONS, ACTION_TITLES, STAGE_ROLES
+from app.services.visibility import (
+    viewer_department, request_department, can_view, annotate)
 
 router = APIRouter(prefix="/api/requests", tags=["Заявки"])
 
@@ -199,17 +201,26 @@ def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
 
 @router.get("", response_model=list[RequestOut])
 def list_requests(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    reqs = db.scalars(select(Request).order_by(Request.id.desc())).all()
-    return [_request_out(r) for r in reqs]
+    """Список заявок в охвате вошедшего (модуль 2): полный охват режется на сервере,
+    каждая заявка помечается is_mine/in_my_queue/department для вкладок интерфейса."""
+    viewer_dept = viewer_department(db, user)
+    out = []
+    for r in db.scalars(select(Request).order_by(Request.id.desc())).all():
+        req_dept = request_department(db, r)
+        if not can_view(user, r, viewer_dept, req_dept):
+            continue
+        d = _request_out(r)
+        d.update(annotate(db, user, r, viewer_dept))
+        out.append(d)
+    return out
 
 
-@router.get("/{request_id}", response_model=RequestDetailOut)
-def get_request(request_id: int, db: Session = Depends(get_db),
-                user: User = Depends(get_current_user)):
-    req = db.get(Request, request_id)
-    if req is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+def _request_detail(db: Session, user: User, req: Request) -> dict:
+    """Полная карточка заявки (данные + пометки + решения + ход согласования).
+    Без проверки охвата — вызывается там, где доступ уже подтверждён."""
+    viewer_dept = viewer_department(db, user)
     out = _request_out(req)
+    out.update(annotate(db, user, req, viewer_dept))
     out["decisions"] = [DecisionOut(
         id=d.id, stage=d.stage, stage_title=Stage.TITLES.get(d.stage, d.stage),
         user_name=d.user_name, decision=d.decision,
@@ -218,6 +229,17 @@ def get_request(request_id: int, db: Session = Depends(get_db),
     ) for d in req.decisions]
     out["timeline"] = _timeline(req)
     return out
+
+
+@router.get("/{request_id}", response_model=RequestDetailOut)
+def get_request(request_id: int, db: Session = Depends(get_db),
+                user: User = Depends(get_current_user)):
+    req = db.get(Request, request_id)
+    if req is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+    if not can_view(user, req, viewer_department(db, user), request_department(db, req)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Эта заявка вне вашего доступа")
+    return _request_detail(db, user, req)
 
 
 @router.post("/{request_id}/action", response_model=RequestDetailOut)
@@ -230,7 +252,7 @@ def do_action(request_id: int, data: ActionIn, db: Session = Depends(get_db),
     perform_action(db, req, user, data.action, data.comment, data.expected_stage)
     db.commit()
     db.refresh(req)
-    return get_request(request_id, db, user)
+    return _request_detail(db, user, req)
 
 
 @router.get("/{request_id}/available-actions")

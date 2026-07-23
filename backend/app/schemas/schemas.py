@@ -123,6 +123,10 @@ class RequestOut(BaseModel):
     accommodation_cost: float | None = None
     over_limit_comment: str | None = None
     limit_result: dict | None = None
+    # Пометки видимости (модуль 2): проставляются в списке и карточке
+    is_mine: bool = False
+    in_my_queue: bool = False
+    department: str | None = None
     created_at: datetime
     updated_at: datetime
 
