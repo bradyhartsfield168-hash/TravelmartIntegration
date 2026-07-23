@@ -96,8 +96,10 @@ def limit_preview(data: RequestCreateIn, db: Session = Depends(get_db),
     from app.services.employees import find_employee, resolve_dept_head
     from app.services.limits import check_limits, OVERALL_TITLES
 
+    # Сотрудник видит превью только по себе (как и при создании) — не по чужому ФИО.
+    preview_name = user.full_name if user.role == Role.EMPLOYEE else data.employee_name
     org = data.payer if data.payer in ("МФД", "МФО") else None
-    employee = find_employee(db, data.employee_name, org)
+    employee = find_employee(db, preview_name, org)
     category = employee.category if employee else Employee.CAT_STAFF
     result = check_limits(
         category=category, destination_city=data.destination_city,
