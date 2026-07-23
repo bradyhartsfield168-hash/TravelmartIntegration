@@ -60,6 +60,8 @@ export default function RequestsList() {
       onRow={(r) => ({ onClick: () => navigate(`/requests/${r.id}`), style: { cursor: 'pointer' } })} />
   )
 
+  const defaultTab = hasQueue ? 'queue' : hasAll ? 'all' : 'mine'
+
   const tabs = [
     { key: 'mine', label: 'Мои заявки', children: renderTable(rows.filter((r) => r.is_mine)) },
     ...(hasQueue ? [{ key: 'queue', label: 'На согласовании у меня',
@@ -86,7 +88,7 @@ export default function RequestsList() {
           {canCreate && <Button type="primary" onClick={() => navigate('/requests/new')}>Создать заявку</Button>}
         </div>
         <Card styles={{ body: { padding: tabs.length > 1 ? 16 : 0 } }}>
-          {tabs.length > 1 ? <Tabs items={tabs} /> : renderTable(rows.filter((r) => r.is_mine))}
+          {tabs.length > 1 ? <Tabs defaultActiveKey={defaultTab} items={tabs} /> : renderTable(rows.filter((r) => r.is_mine))}
         </Card>
       </div>
     </>
