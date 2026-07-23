@@ -264,17 +264,13 @@ def do_action(request_id: int, data: ActionIn, db: Session = Depends(get_db),
 @router.get("/{request_id}/available-actions")
 def available_actions(request_id: int, db: Session = Depends(get_db),
                       user: User = Depends(get_current_user)):
-    """Какие кнопки показывать на текущем этапе — только «своей» роли (Фаза 5).
-    Генеральный директор — полный доступ: видит кнопки любого этапа (ТЗ v2.5)."""
+    """Какие кнопки показывать на текущем этапе — только «своей» роли (Фаза 5)."""
     req = db.get(Request, request_id)
     if req is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
-    # Директор — полный доступ к кнопкам на любом этапе (ТЗ v2.5), поэтому охват
-    # (can_view) для него здесь не проверяем — иначе не сможет действовать вне director_review.
-    if user.role != Role.DIRECTOR:
-        _require_view(db, user, req)
+    _require_view(db, user, req)
     required_role = STAGE_ROLES.get(req.stage)
-    if required_role and user.role not in (required_role, Role.DIRECTOR):
+    if required_role and user.role != required_role:
         return {"stage": req.stage, "actions": []}
     actions = sorted(ALLOWED_ACTIONS.get(req.stage, set()))
     return {"stage": req.stage, "actions": [

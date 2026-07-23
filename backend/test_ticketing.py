@@ -68,9 +68,11 @@ check("офис-менеджер видит кнопку «Оформлено»"
       [a["action"] for a in acts["actions"]] == ["issued"], acts)
 acts = available_actions(rid, db, hr)
 check("HR НЕ видит кнопок на этапе оформления", acts["actions"] == [], acts)
-acts = available_actions(rid, db, director)
-check("директор видит кнопку (полный доступ)",
-      [a["action"] for a in acts["actions"]] == ["issued"], acts)
+try:
+    available_actions(rid, db, director)
+    check("директор НЕ имеет доступа к чужому этапу (403)", False, "исключения не было")
+except HTTPException as e:
+    check("директор НЕ имеет доступа к чужому этапу (403)", e.status_code == 403, e.status_code)
 try:
     do_action(rid, ActionIn(action="issued", expected_stage=Stage.OFFICE_MANAGER), db, hr)
     check("HR не может нажать «Оформлено»", False, "исключения не было")

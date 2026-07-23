@@ -71,10 +71,10 @@ def perform_action(db: Session, req: Request, user: User, action: str,
             f"Действие «{ACTION_TITLES.get(action, action)}» недоступно на этапе "
             f"«{Stage.TITLES.get(req.stage, req.stage)}».")
 
-    # Права доступа (Фаза 5): решение на этапе принимает «своя» роль.
-    # Исключение — генеральный директор: у него полный доступ ко всем этапам (ТЗ v2.5).
+    # Права доступа (Фаза 5): решение на этапе принимает только «своя» роль
+    # (директор — на своём этапе director_review).
     required_role = STAGE_ROLES.get(req.stage)
-    if required_role and user.role not in (required_role, Role.DIRECTOR):
+    if required_role and user.role != required_role:
         raise WorkflowError(
             f"Это действие доступно только роли «{Role.TITLES[required_role]}». "
             f"Вы вошли как «{Role.TITLES.get(user.role, user.role)}».",
