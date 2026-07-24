@@ -95,3 +95,21 @@ def generate_reports(req, trip: TripDates, trip_type: str, purpose: str,
     titul_path = out_dir / f"Титул — заявка №{req.id}.xlsx"
     wb.save(titul_path)
     return [("титул", titul_path)]
+
+
+def store_titul(db, req, trip, trip_type: str, purpose: str) -> Path:
+    """Формирует «Титул» и сохраняет файл-запись (заменяя старую). Возвращает путь к файлу."""
+    from sqlalchemy import select
+    from app.models.models import FileRecord
+    out_dir = STORAGE_DIR / "requests" / str(req.id)
+    generated = generate_reports(req, trip, trip_type, purpose, out_dir)
+    titul_path = generated[0][1]
+    for rec in db.scalars(select(FileRecord).where(
+            FileRecord.request_id == req.id,
+            FileRecord.file_type == FileRecord.EXCEL_TITUL)).all():
+        Path(rec.path).unlink(missing_ok=True)
+        db.delete(rec)
+    db.add(FileRecord(request_id=req.id, file_type=FileRecord.EXCEL_TITUL,
+                      path=str(titul_path), original_name=titul_path.name))
+    req.trip_type = trip_type
+    return titul_path
