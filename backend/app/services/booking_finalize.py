@@ -39,6 +39,11 @@ def finalize_from_booking(db: Session, req: Request, booking: BookingData,
                           actor=None) -> dict:
     """Из данных оформления: «Титул» → билеты сотруднику → «Титул» в бухгалтерию →
     уведомление HR → создание в 1С → этап «На подписании в СБИС». Не парсит PDF."""
+    # Финализировать можно только заявку на этапе оформления — защита от повторной
+    # финализации (в т.ч. от дубля callback, когда подключат API TravelMart).
+    if req.stage != Stage.OFFICE_MANAGER:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "Финализация доступна только на этапе оформления билетов.")
     trip_type, employee = _trip_type(db, req)
     if trip_type not in ("МФД", "МФО"):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
