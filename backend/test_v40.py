@@ -116,7 +116,7 @@ check("снимок лимитов = превышение", out["limit_result"][
 check("комментарий к превышению сохранён", bool(out["over_limit_comment"]))
 
 
-print("\n=== 5. Прохождение цепочки: руководитель → директор → оформление → HR ===")
+print("\n=== 5. Прохождение цепочки: руководитель → директор → оформление ===")
 # руководитель отдела согласует заявку №1
 out = do_action(req1_id, ActionIn(action="approve", expected_stage=Stage.DEPT_HEAD_REVIEW),
                 db, dept_head_user)
@@ -129,18 +129,12 @@ try:
     check("руководитель НЕ может решать за директора", False, "исключения не было")
 except HTTPException as e:
     check("руководитель НЕ может решать за директора (403)", e.status_code == 403, e.status_code)
-# директор согласует → этап оформления (офис-менеджер), НЕ сразу HR (схема-«мостик» TravelMart)
+# директор согласует → этап оформления (офис-менеджер); дальше заявку финализирует
+# отдельный эндпоинт (booking_finalize, Task 3) — здесь этап HR из цепочки убран.
 out = do_action(req1_id, ActionIn(action="approve", expected_stage=Stage.DIRECTOR_REVIEW),
                 db, director)
 check("после согласования директора → оформление (office_manager)",
       out["stage"] == Stage.OFFICE_MANAGER, out["stage"])
-# офис-менеджер жмёт «Оформлено» → заявка в HR
-out = do_action(req1_id, ActionIn(action="issued", expected_stage=Stage.OFFICE_MANAGER),
-                db, office_manager)
-check("после «Оформлено» → HR", out["stage"] == Stage.HR_PROCESSING, out["stage"])
-decs = [d.decision for d in out["decisions"]]
-check("есть отметка «командировка оформлена»",
-      Decision.TICKETS_ISSUED in decs, decs)
 
 
 print("\n=== 6. Возврат директором → руководителю отдела ===")

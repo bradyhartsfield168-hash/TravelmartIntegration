@@ -41,7 +41,7 @@ class Stage:
     CLOSED = "closed"                      # Завершено (устар. терминал, для старых заявок)
     REJECTED = "rejected"                  # Согласование невозможно (терминальный)
 
-    ORDER = [DEPT_HEAD_REVIEW, DIRECTOR_REVIEW, OFFICE_MANAGER, HR_PROCESSING, SBIS_SIGNING]
+    ORDER = [DEPT_HEAD_REVIEW, DIRECTOR_REVIEW, OFFICE_MANAGER, SBIS_SIGNING]
 
     TITLES = {
         DEPT_HEAD_REVIEW: "Согласование руководителем отдела",

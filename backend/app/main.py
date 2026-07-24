@@ -36,6 +36,9 @@ with engine.connect() as _conn:
         _safe_exec(_conn, f"ALTER TABLE requests ADD COLUMN {_col}")
     # Старые заявки с этапа админ. отдела переводим на руководителя отдела.
     _safe_exec(_conn, "UPDATE requests SET stage='dept_head_review' WHERE stage='admin_review'")
+    # HR убран из цепочки (2026-07-24): зависшие на этапе HR заявки — назад на оформление
+    # (там их надо провести через эндпоинт финализации).
+    _safe_exec(_conn, "UPDATE requests SET stage='office_manager' WHERE stage='hr_processing'")
     # Уникальность № командировки с сайта (NULL разрешён многократно — частичный индекс).
     # Если в текущей базе уже есть дубли — индекс не создастся (ошибку глотаем),
     # останется прикладная проверка в create_request.

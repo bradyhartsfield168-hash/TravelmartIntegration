@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Сквозной тест этапа «Оформление билетов (офис-менеджер)» — схема-«мостик» TravelMart.
+"""Сквозной тест этапа «Оформление» после убора HR из цепочки (2026-07-24).
 
-Маршрут: создание → руководитель отдела → директор → ОФОРМЛЕНИЕ (Ирина) → HR.
-Проверяем: переходы, права (только офис-менеджер или директор), защиту от чужих ролей.
+Маршрут: создание → руководитель отдела → директор → ОФОРМЛЕНИЕ (office_manager).
+Дальше заявку финализирует отдельный эндпоинт (booking_finalize) — см. test_finalize.py
+(Task 3). Здесь проверяем: переходы до этапа оформления и что на этом этапе НЕТ
+generic-кнопок (ни у офис-менеджера, ни у HR — финализация теперь не через do_action).
 
 Запуск (из папки backend):  python test_ticketing.py
 """
@@ -14,7 +16,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="repla
 
 import app.main  # noqa: F401  (миграция + сиды при импорте)
 from app.models.db import SessionLocal
-from app.models.models import User, Stage, Decision, Request
+from app.models.models import User, Stage, Request
 from app.schemas.schemas import RequestCreateIn, ActionIn
 from app.api.requests import create_request, do_action, available_actions
 from fastapi import HTTPException
@@ -56,16 +58,17 @@ out = do_action(rid, ActionIn(action="approve", expected_stage=Stage.DEPT_HEAD_R
                 db, dept_head_user)
 check("после руководителя → директор", out["stage"] == Stage.DIRECTOR_REVIEW, out["stage"])
 
-print("\n=== 2. Директор согласовал → этап ОФОРМЛЕНИЯ (не сразу HR!) ===")
+print("\n=== 2. Директор согласовал → этап ОФОРМЛЕНИЯ (HR из цепочки убран) ===")
 out = do_action(rid, ActionIn(action="approve", expected_stage=Stage.DIRECTOR_REVIEW),
                 db, director)
 check("после директора → оформление (office_manager)",
       out["stage"] == Stage.OFFICE_MANAGER, out["stage"])
 
-print("\n=== 3. Права на этапе оформления ===")
+print("\n=== 3. На этапе оформления generic-кнопок больше нет ===")
+# Финализация теперь идёт отдельным эндпоинтом (booking_finalize, Task 3), а не
+# через do_action — поэтому у ALLOWED_ACTIONS нет ключа office_manager.
 acts = available_actions(rid, db, office_manager)
-check("офис-менеджер видит кнопку «Оформлено»",
-      [a["action"] for a in acts["actions"]] == ["issued"], acts)
+check("офис-менеджер: generic-кнопок нет (пусто)", acts["actions"] == [], acts)
 acts = available_actions(rid, db, hr)
 check("HR НЕ видит кнопок на этапе оформления", acts["actions"] == [], acts)
 try:
@@ -74,30 +77,10 @@ try:
 except HTTPException as e:
     check("директор НЕ имеет доступа к чужому этапу (403)", e.status_code == 403, e.status_code)
 try:
-    do_action(rid, ActionIn(action="issued", expected_stage=Stage.OFFICE_MANAGER), db, hr)
-    check("HR не может нажать «Оформлено»", False, "исключения не было")
+    do_action(rid, ActionIn(action="issued", expected_stage=Stage.OFFICE_MANAGER), db, office_manager)
+    check("действие «issued» больше не существует (недоступно)", False, "исключения не было")
 except HTTPException as e:
-    check("HR не может нажать «Оформлено» (403)", e.status_code == 403, e.status_code)
-
-print("\n=== 4. Ирина жмёт «Оформлено» → заявка в HR ===")
-out = do_action(rid, ActionIn(action="issued", expected_stage=Stage.OFFICE_MANAGER),
-                db, office_manager)
-check("после «Оформлено» → HR", out["stage"] == Stage.HR_PROCESSING, out["stage"])
-dec = [d for d in out["decisions"] if d.decision == Decision.TICKETS_ISSUED]
-check("решение «Командировка оформлена» записано (от Ирины)",
-      any(x.user_name and "Захарченко" in x.user_name for x in dec),
-      [x.user_name for x in dec])
-tl = {s.stage: s.state for s in out["timeline"]}
-check("в ходе согласования этап оформления = «командировка оформлена»",
-      tl.get(Stage.OFFICE_MANAGER) == "командировка оформлена", tl)
-
-print("\n=== 5. Защита от двойного нажатия ===")
-try:
-    do_action(rid, ActionIn(action="issued", expected_stage=Stage.OFFICE_MANAGER),
-              db, office_manager)
-    check("повторное «Оформлено» отклонено", False, "исключения не было")
-except HTTPException as e:
-    check("повторное «Оформлено» отклонено (409)", e.status_code == 409, e.status_code)
+    check("действие «issued» больше не существует (409)", e.status_code == 409, e.status_code)
 
 # уборка тестовой заявки
 req = db.get(Request, rid)

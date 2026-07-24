@@ -64,7 +64,7 @@ def _timeline(req: Request) -> list[TimelineStep]:
     steps: list[TimelineStep] = []
     reached_current = False
     for stage in [Stage.DEPT_HEAD_REVIEW, Stage.DIRECTOR_REVIEW, Stage.OFFICE_MANAGER,
-                  Stage.HR_PROCESSING, Stage.SBIS_SIGNING]:
+                  Stage.SBIS_SIGNING]:
         d = last_by_stage.get(stage)
         if req.stage == stage and req.stage not in (Stage.CLOSED, Stage.REJECTED, Stage.SBIS_SIGNING):
             state = "текущий"

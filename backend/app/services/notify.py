@@ -94,7 +94,7 @@ def _chain_rows(db: Session, req) -> list[tuple[str, str, str]]:
     }
     rows = []
     for stage in [Stage.DEPT_HEAD_REVIEW, Stage.DIRECTOR_REVIEW, Stage.OFFICE_MANAGER,
-                  Stage.HR_PROCESSING, Stage.SBIS_SIGNING]:
+                  Stage.SBIS_SIGNING]:
         d = last_by_stage.get(stage)
         if req.stage == stage:
             state, who = "ожидается решение (текущий этап)", "—"
