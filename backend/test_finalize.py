@@ -69,6 +69,17 @@ try:
 except HTTPException as e:
     check("даты наоборот → 422", e.status_code == 422, e.status_code)
 
+print("=== 4. Сквозной через эндпоинт finalize (офис-менеджер) ===")
+from app.api.files import finalize_booking
+import asyncio
+om = db.query(User).filter(User.email == "irina.yudina@medfarmu.ru").first()
+req4 = _mk()
+res = asyncio.get_event_loop().run_until_complete(finalize_booking(
+    req4.id, date_departure=d1.isoformat(), date_arrival=d2.isoformat(),
+    destination_city="Санкт-Петербург", passenger="", trip_number="7009999",
+    transport_cost="", tickets=[], db=db, user=om))
+check("эндпоинт: этап → СБИС", res["stage"] == Stage.SBIS_SIGNING, res["stage"])
+
 for _id in created:
     r = db.get(Request, _id)
     if r:
