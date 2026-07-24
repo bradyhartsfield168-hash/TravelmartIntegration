@@ -1,7 +1,7 @@
 // Карточка заявки: данные, ход согласования, кнопки текущего этапа, журнал писем и действий.
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Alert, App as AntdApp, Button, Card, Descriptions, Input, Modal, Select, Space, Steps, Table, Tabs, Tag, Typography, Upload,
+  Alert, App as AntdApp, Button, Card, DatePicker, Descriptions, Input, InputNumber, Modal, Space, Steps, Table, Tabs, Tag, Typography, Upload,
 } from 'antd'
 import { UploadOutlined, FileExcelOutlined, FilePdfOutlined, DownloadOutlined } from '@ant-design/icons'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -41,10 +41,6 @@ const dangerActions = new Set(['reject', 'return'])
 interface AuditRow { id: number; user_name: string | null; action: string; details: string | null; created_at: string }
 interface MailRow { id: number; to_email: string; subject: string; send_status: string; created_at: string }
 interface FileRow { id: number; file_type: string; title: string; original_name: string; created_at: string }
-interface ParsedTrip {
-  date_departure: string; date_arrival: string; days: number
-  destination_city: string; passenger: string | null; swapped?: boolean
-}
 
 export default function RequestDetailPage() {
   const { id } = useParams()
@@ -54,8 +50,7 @@ export default function RequestDetailPage() {
   const me: User | null = JSON.parse(localStorage.getItem('user') ?? 'null')
   const isEmployee = me?.role === 'employee'
   const isDirector = me?.role === 'director'
-  // Загружает файлы только HR; остальные участники (в т.ч. директор) видят их состояние
-  const canDocs = me?.role === 'hr'
+  const isOfficeManager = me?.role === 'office_manager'
   // Директор может открыть любой этап согласования кликом по нему (окно с деталями)
   const [stageView, setStageView] = useState<number | null>(null)
   const [req, setReq] = useState<RequestDetail | null>(null)
@@ -65,13 +60,16 @@ export default function RequestDetailPage() {
   const [modal, setModal] = useState<AvailableAction | null>(null)
   const [comment, setComment] = useState('')
   const [saving, setSaving] = useState(false)
-  // Документы (Фаза 2)
+  // Документы (список на просмотр — загружает их теперь адаптер финализации)
   const [files, setFiles] = useState<FileRow[]>([])
-  const [fileDep, setFileDep] = useState<File | null>(null)
-  const [fileArr, setFileArr] = useState<File | null>(null)
-  const [parsed, setParsed] = useState<ParsedTrip | null>(null)
-  const [tripType, setTripType] = useState<'МФД' | 'МФО'>('МФД')
-  const [docsBusy, setDocsBusy] = useState(false)
+  // Форма финализации оформления (офис-менеджер, этап office_manager)
+  const [finDates, setFinDates] = useState<[dayjs.Dayjs, dayjs.Dayjs] | null>(null)
+  const [finCity, setFinCity] = useState<string | null>(null)
+  const [finTripNumber, setFinTripNumber] = useState('')
+  const [finCost, setFinCost] = useState<number | null>(null)
+  const [finTicket1, setFinTicket1] = useState<File | null>(null)
+  const [finTicket2, setFinTicket2] = useState<File | null>(null)
+  const [finBusy, setFinBusy] = useState(false)
   // Получатели писем (изменяемые по ТЗ)
   const [notifyOpen, setNotifyOpen] = useState(false)
   const [notifyValues, setNotifyValues] = useState<Record<string, string>>({})
@@ -84,7 +82,6 @@ export default function RequestDetailPage() {
     ])
     setReq(r.data)
     setActions(a.data.actions)
-    if (r.data.trip_type === 'МФД' || r.data.trip_type === 'МФО') setTripType(r.data.trip_type)
     // Журналы и файлы — только участникам согласования (сотруднику сервер их не отдаёт)
     if (!isEmployee) {
       const [au, m, f] = await Promise.all([
@@ -126,59 +123,30 @@ export default function RequestDetailPage() {
     }
   }
 
-  // --- Документы (Фаза 2): загрузка билетов, формирование и скачивание Excel ---
-  const hrStage = req.stage === 'hr_processing'
+  // --- Финализация оформления (офис-менеджер, этап office_manager): даты, город,
+  // № командировки, стоимость, PDF-билеты → адаптер соберёт «Титул», письма и создаст в 1С ---
+  const officeStage = req.stage === 'office_manager' && isOfficeManager
 
-  // Загрузка запускается сама, как только выбраны оба файла (лишней кнопки нет)
-  const uploadTickets = async (dep: File, arr: File) => {
-    setDocsBusy(true)
+  const doFinalize = async () => {
+    const [dep, arr] = finDates ?? [dayjs(req.date_start), dayjs(req.date_end)]
+    setFinBusy(true)
     try {
       const form = new FormData()
-      form.append('file_departure', dep)
-      form.append('file_arrival', arr)
-      const { data } = await api.post(`/requests/${req.id}/tickets`, form)
-      setParsed(data.parsed)
-      message.success('Билеты загружены и прочитаны')
-      if (data.parsed.swapped) {
-        message.info('Файлы в полях были перепутаны местами — система определила билеты по маршруту и расставила их правильно.', 6)
-      }
-      setFileDep(null)
-      setFileArr(null)
+      form.append('date_departure', dep.format('YYYY-MM-DD'))
+      form.append('date_arrival', arr.format('YYYY-MM-DD'))
+      form.append('destination_city', finCity ?? req.destination_city)
+      form.append('passenger', '')
+      form.append('trip_number', finTripNumber)
+      form.append('transport_cost', finCost != null ? String(finCost) : '')
+      if (finTicket1) form.append('tickets', finTicket1)
+      if (finTicket2) form.append('tickets', finTicket2)
+      await api.post(`/requests/${req.id}/finalize`, form)
+      message.success('Командировка оформлена и передана в СБИС')
       await load()
     } catch (e) {
       message.error(errorText(e))
     } finally {
-      setDocsBusy(false)
-    }
-  }
-
-  const generateExcel = async () => {
-    setDocsBusy(true)
-    try {
-      // Цель поездки берётся из заявки (выбрал сотрудник при создании)
-      const { data } = await api.post(`/requests/${req.id}/reports`, {
-        trip_type: tripType,
-      })
-      const c = data.calculated
-      message.success(
-        `Excel сформирован: ${dayjs(c.date_departure).format('DD.MM.YYYY')} — ${dayjs(c.date_arrival).format('DD.MM.YYYY')}, `
-        + `${c.days} сут. × 700 ₽ = ${c.payment} ₽`, 6)
-      await load()
-    } catch (e) {
-      message.error(errorText(e))
-    } finally {
-      setDocsBusy(false)
-    }
-  }
-
-  const deleteFile = async (f: FileRow) => {
-    try {
-      await api.delete(`/requests/${req.id}/files/${f.id}`)
-      message.success('Файл удалён — можно прикрепить другой')
-      setParsed(null)
-      await load()
-    } catch (e) {
-      message.error(errorText(e))
+      setFinBusy(false)
     }
   }
 
@@ -223,28 +191,6 @@ export default function RequestDetailPage() {
     } finally {
       setNotifySaving(false)
     }
-  }
-
-  // Выбор файла: как только есть оба билета — сразу читаем их (без отдельной кнопки)
-  const pickDep = {
-    beforeUpload: (f: File) => {
-      setFileDep(f)
-      if (fileArr) uploadTickets(f, fileArr)
-      return false
-    },
-    onRemove: () => setFileDep(null),
-    maxCount: 1,
-    accept: '.pdf',
-  }
-  const pickArr = {
-    beforeUpload: (f: File) => {
-      setFileArr(f)
-      if (fileDep) uploadTickets(fileDep, f)
-      return false
-    },
-    onRemove: () => setFileArr(null),
-    maxCount: 1,
-    accept: '.pdf',
   }
 
   // Ход согласования → шаги для отображения
@@ -321,14 +267,14 @@ export default function RequestDetailPage() {
         />
       </Card>
 
-      {actions.length > 0 && (
+      {(actions.length > 0 || req.stage === 'office_manager') && (
         <Card title={`Действия на этапе «${req.stage_title}»`}>
           {req.stage === 'office_manager' && (
             <Alert type="info" showIcon style={{ marginBottom: 12 }}
-              message="Как оформить билеты"
+              message="Как оформить командировку"
               description={'1) Нажмите «Перейти в TravelMart» и оформите заказ на сайте. '
-                + '2) Вернитесь сюда и нажмите «Оформлено» — заявка перейдёт в HR-отдел. '
-                + 'Билеты придут на почту сотруднику и в HR с сайта TravelMart.'} />
+                + '2) Заполните форму «Оформление командировки» ниже и приложите PDF-билеты — '
+                + 'портал сам сформирует «Титул», отправит билеты сотруднику и создаст командировку в 1С.'} />
           )}
           <Space wrap>
             {req.stage === 'office_manager' && (
@@ -342,6 +288,61 @@ export default function RequestDetailPage() {
                 {a.title}
               </Button>
             ))}
+          </Space>
+        </Card>
+      )}
+
+      {officeStage && (
+        <Card title="Оформление командировки">
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Typography.Text>
+              Введите данные оформления с сайта TravelMart и приложите PDF-билеты. После нажатия
+              кнопки портал сформирует «Титул», отправит билеты сотруднику, письмо в бухгалтерию
+              и создаст командировку в 1С:ЗУП — заявка перейдёт в статус «На подписании в СБИС».
+            </Typography.Text>
+            <Space wrap align="start">
+              <div>
+                <div><Typography.Text type="secondary">Даты выбытия / прибытия</Typography.Text></div>
+                <DatePicker.RangePicker
+                  format="DD.MM.YYYY"
+                  value={finDates ?? [dayjs(req.date_start), dayjs(req.date_end)]}
+                  onChange={(v) => setFinDates(v && v[0] && v[1] ? [v[0], v[1]] : null)}
+                />
+              </div>
+              <div>
+                <div><Typography.Text type="secondary">Город назначения</Typography.Text></div>
+                <Input style={{ width: 220 }}
+                  value={finCity ?? req.destination_city}
+                  onChange={(e) => setFinCity(e.target.value)} />
+              </div>
+              <div>
+                <div><Typography.Text type="secondary">№ командировки</Typography.Text></div>
+                <Input style={{ width: 160 }} value={finTripNumber} placeholder="напр. 7001234"
+                  onChange={(e) => setFinTripNumber(e.target.value)} />
+              </div>
+              <div>
+                <div><Typography.Text type="secondary">Стоимость, ₽</Typography.Text></div>
+                <InputNumber style={{ width: 160 }} min={0} value={finCost ?? undefined}
+                  onChange={(v) => setFinCost(typeof v === 'number' ? v : null)} />
+              </div>
+            </Space>
+            <Space wrap>
+              <Upload beforeUpload={(f) => { setFinTicket1(f); return false }}
+                onRemove={() => setFinTicket1(null)}
+                fileList={finTicket1 ? [{ uid: '1', name: finTicket1.name }] : []}
+                maxCount={1} accept=".pdf">
+                <Button icon={<UploadOutlined />}>Билет 1 (PDF)</Button>
+              </Upload>
+              <Upload beforeUpload={(f) => { setFinTicket2(f); return false }}
+                onRemove={() => setFinTicket2(null)}
+                fileList={finTicket2 ? [{ uid: '2', name: finTicket2.name }] : []}
+                maxCount={1} accept=".pdf">
+                <Button icon={<UploadOutlined />}>Билет 2 (PDF)</Button>
+              </Upload>
+            </Space>
+            <Button type="primary" loading={finBusy} onClick={doFinalize}>
+              Оформлено и финализировать
+            </Button>
           </Space>
         </Card>
       )}
@@ -411,94 +412,28 @@ export default function RequestDetailPage() {
         </Card>
       )}
 
-      {!isEmployee && (hrStage || req.stage === 'closed' || files.length > 0) && (
-        <Card title="Документы: билеты и Excel-отчёты">
-          {!canDocs && (
-            <Space direction="vertical" size={4} style={{ marginBottom: files.length ? 12 : 0 }}>
-              <Typography.Text>
-                Билет «Отправление» (выезд из Москвы): {files.some((f) => f.file_type === 'pdf_билет_отправление')
-                  ? <Typography.Text type="success" strong>загружен ✓</Typography.Text>
-                  : <Typography.Text type="danger" strong>не загружен</Typography.Text>}
-              </Typography.Text>
-              <Typography.Text>
-                Билет «Прибытие» (возвращение в Москву): {files.some((f) => f.file_type === 'pdf_билет_прибытие')
-                  ? <Typography.Text type="success" strong>загружен ✓</Typography.Text>
-                  : <Typography.Text type="danger" strong>не загружен</Typography.Text>}
-              </Typography.Text>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                PDF-билеты загружает HR-отдел на своём этапе.
-              </Typography.Text>
-            </Space>
-          )}
-          {canDocs && hrStage && (
-            <Space direction="vertical" size={12} style={{ width: '100%' }}>
-              <Typography.Text>
-                Шаг 1. Прикрепите 2 PDF-билета — они прочитаются сразу, как только выбраны оба.
-                Если файлы перепутаны местами — не страшно: система сама определит,
-                какой билет «туда», а какой «обратно», по маршруту внутри билета.
-              </Typography.Text>
-              <Space wrap>
-                <Upload {...pickDep} fileList={fileDep ? [{ uid: '1', name: fileDep.name }] : []}>
-                  <Button icon={<UploadOutlined />} loading={docsBusy}>Отправление (выезд из Москвы)</Button>
-                </Upload>
-                <Upload {...pickArr} fileList={fileArr ? [{ uid: '2', name: fileArr.name }] : []}>
-                  <Button icon={<UploadOutlined />} loading={docsBusy}>Прибытие (возвращение в Москву)</Button>
-                </Upload>
-              </Space>
-              {docsBusy && <Alert type="info" showIcon message="Загружаю и читаю билеты…" />}
-
-              {parsed && (
-                <Alert type="success" showIcon message="Билеты прочитаны"
-                  description={
-                    `${parsed.passenger ?? 'ФИО не распознано'} · выезд ${dayjs(parsed.date_departure).format('DD.MM.YYYY')}, `
-                    + `возвращение ${dayjs(parsed.date_arrival).format('DD.MM.YYYY')} (${parsed.days} сут.), `
-                    + `город: ${parsed.destination_city}`
-                  } />
-              )}
-
-              <Typography.Text>
-                Шаг 2. Выберите тип командировки (МФД / МФО) и сформируйте единый отчёт «Титул».
-                Цель поездки указана сотрудником при создании: <b>{req.purpose ?? '—'}</b>.
-                Готовый «Титул» автоматически уйдёт письмом в бухгалтерскую компанию.
-              </Typography.Text>
-              <Space wrap>
-                <Select value={tripType} onChange={setTripType} style={{ width: 120 }}
-                  options={[{ value: 'МФД' }, { value: 'МФО' }]} />
-                <Button type="primary" icon={<FileExcelOutlined />} onClick={generateExcel} loading={docsBusy}>
-                  Сформировать Excel
-                </Button>
-              </Space>
-            </Space>
-          )}
-
-          {files.length > 0 && (
-            <Table<FileRow> rowKey="id" dataSource={files} size="small" pagination={false}
-              style={{ marginTop: canDocs && hrStage ? 16 : 0 }}
-              columns={[
-                {
-                  title: 'Файл', dataIndex: 'title',
-                  render: (v, f) => (
-                    <Space>
-                      {f.file_type.startsWith('pdf') ? <FilePdfOutlined /> : <FileExcelOutlined />}
-                      {v}
-                    </Space>
-                  ),
-                },
-                { title: 'Имя при загрузке', dataIndex: 'original_name', width: 280 },
-                { title: 'Когда', dataIndex: 'created_at', width: 150, render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm') },
-                {
-                  title: '', key: 'dl', width: 210,
-                  render: (_, f) => (
-                    <Space>
-                      <Button size="small" icon={<DownloadOutlined />} onClick={() => downloadFile(f)}>Скачать</Button>
-                      {canDocs && hrStage && f.file_type.startsWith('pdf') && (
-                        <Button size="small" danger onClick={() => deleteFile(f)}>Удалить</Button>
-                      )}
-                    </Space>
-                  ),
-                },
-              ]} />
-          )}
+      {!isEmployee && files.length > 0 && (
+        <Card title="Документы">
+          <Table<FileRow> rowKey="id" dataSource={files} size="small" pagination={false}
+            columns={[
+              {
+                title: 'Файл', dataIndex: 'title',
+                render: (v, f) => (
+                  <Space>
+                    {f.file_type.startsWith('pdf') ? <FilePdfOutlined /> : <FileExcelOutlined />}
+                    {v}
+                  </Space>
+                ),
+              },
+              { title: 'Имя при загрузке', dataIndex: 'original_name', width: 280 },
+              { title: 'Когда', dataIndex: 'created_at', width: 150, render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm') },
+              {
+                title: '', key: 'dl', width: 130,
+                render: (_, f) => (
+                  <Button size="small" icon={<DownloadOutlined />} onClick={() => downloadFile(f)}>Скачать</Button>
+                ),
+              },
+            ]} />
         </Card>
       )}
 
@@ -600,19 +535,6 @@ export default function RequestDetailPage() {
             description="После вашего согласия заявка перейдёт офис-менеджеру для оформления
               билетов в TravelMart. Билеты и ваучер на проживание (если оформлялся отель)
               будут отправлены сотруднику после оформления." />
-        )}
-        {modal?.action === 'issued' && (
-          <Alert type="warning" showIcon style={{ marginBottom: 12 }}
-            message="Подтвердите: заказ оформлен на сайте TravelMart"
-            description={'Нажимайте «Оформлено» только после того, как билеты (и отель, если '
-              + 'бронировался) действительно оформлены на сайте. Заявка перейдёт в HR-отдел, '
-              + 'сотрудник получит уведомление.'} />
-        )}
-        {modal?.action === 'verified' && (
-          <Alert type="warning" showIcon style={{ marginBottom: 12 }}
-            message="Подтвердите: командировка будет создана в 1С:ЗУП"
-            description={'После нажатия «Проверено» портал создаст документ «Командировка» в 1С:ЗУП, '
-              + 'оттуда она автоматически попадёт в СБИС на подписание. Убедитесь, что билеты и «Титул» проверены.'} />
         )}
         <Typography.Paragraph>
           {modal?.comment_required
