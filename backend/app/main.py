@@ -34,9 +34,9 @@ def _safe_exec(conn, sql: str):
 
 with engine.connect() as _conn:
     _safe_exec(_conn, "ALTER TABLE requests ADD COLUMN notify_overrides JSON")
-    # (Миграция «office_manager → hr_processing» УДАЛЕНА 2026-07-19: этап оформления
-    # офис-менеджером ВЕРНУЛСЯ в цепочку по схеме-«мостику» TravelMart — сгонять с него нельзя!)
-    # --- Цепочка ТЗ v4.0: новые колонки заявки + перевод старого этапа ---
+    # Предупреждение: этап оформления билетов офис-менеджером — часть цепочки
+    # по схеме-«мостику» TravelMart, автоматической миграцией сгонять с него заявки нельзя!
+    # --- Цепочка ТЗ v4.0: новые колонки заявки ---
     for _col in (
         "employee_id INTEGER", "dept_head_name VARCHAR(200)", "dept_head_email VARCHAR(200)",
         "trip_composition VARCHAR(30)", "transport_type VARCHAR(20)", "transport_class VARCHAR(30)",
