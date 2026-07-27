@@ -388,11 +388,15 @@ def add_fact_comment(request_id: int, data: FactCommentIn, db: Session = Depends
     req = db.get(Request, request_id)
     if req is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
-    _require_view(db, user, req)
-    # Командируемый, его руководитель или директор. Руководитель и директор допущены
-    # намеренно: у реального сотрудника может не быть учётной записи (нет Active Directory),
-    # и без этого запаса процесс встал бы намертво.
-    if not (is_traveler(user, req) or user.role in (Role.DEPT_HEAD, Role.DIRECTOR)):
+    # Кто может пояснять: командируемый (своя заявка), его руководитель отдела
+    # (в пределах своего отдела) и генеральный директор — на любом этапе.
+    # Общий охват (_require_view) здесь не подходит: он не пускает директора к заявке,
+    # застрявшей на этапе руководителя отдела, хотя пояснить он вправе.
+    if user.role == Role.DIRECTOR or is_traveler(user, req):
+        pass
+    elif user.role == Role.DEPT_HEAD:
+        _require_view(db, user, req)  # руководитель — только свой отдел
+    else:
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "Пояснение по превышению может дать командируемый сотрудник, "
                             "его руководитель или генеральный директор.")

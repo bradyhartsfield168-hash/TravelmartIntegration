@@ -27,16 +27,19 @@ director = db.query(User).filter(User.email == "nikolay.bordey@medfarmu.ru").fir
 d1 = date.today() + timedelta(days=9); d2 = d1 + timedelta(days=2)
 created = []
 
-def _mk(stage=Stage.DEPT_HEAD_REVIEW):
-    """Заявка «в пределах лимитов» на нужном этапе. Сотрудник — «Виноградов Алексей
-    Евгеньевич» (категория management_head, спецлимит ж/д МСК↔СПб = 13 200 ₽): у категории
-    staff для этого маршрута лимита по сумме нет (только по классу), поэтому для проверки
-    именно денежного превышения годится категория с этим спецлимитом."""
+def _mk(stage=Stage.DEPT_HEAD_REVIEW, employee_name="Виноградов Алексей Евгеньевич",
+       transport_class="купе"):
+    """Заявка «в пределах лимитов» на нужном этапе. По умолчанию сотрудник — «Виноградов
+    Алексей Евгеньевич» (категория management_head, спецлимит ж/д МСК↔СПб = 13 200 ₽) —
+    так проверяем денежное превышение. Для проверки доступа к add_fact_comment (блоки 7-9)
+    нужен ДРУГОЙ человек, не совпадающий с руководителем: «Антипов Степан Александрович»
+    (тот же отдел, категория staff — у неё лимита по сумме на МСК↔СПб нет, только по классу,
+    поэтому превышение вызывается transport_class="СВ", см. проверку в блоке 7)."""
     data = RequestCreateIn(
-        employee_name="Виноградов Алексей Евгеньевич", payer="МФД",
+        employee_name=employee_name, payer="МФД",
         destination_city="Санкт-Петербург", date_start=d1, date_end=d2,
         purpose="Решение рабочих вопросов", trip_composition="билеты и отель",
-        transport_type="ж/д", transport_class="купе",
+        transport_type="ж/д", transport_class=transport_class,
         transport_cost=6000, accommodation_cost=5000)
     out = create_request(data, db, director); created.append(out["id"])
     r = db.get(Request, out["id"]); r.stage = stage; db.commit()
@@ -98,8 +101,20 @@ from fastapi import HTTPException as _HTTPExc
 from app.services.workflow import perform_action, WorkflowError
 from app.api.requests import add_fact_comment
 from app.schemas.schemas import FactCommentIn
+from app.services.limits import check_limits
 
-# Нужен руководитель отдела, привязанный по ФИО к тому же отделу, что и Виноградов
+# Командируемый и его руководитель здесь ДОЛЖНЫ быть разными людьми — иначе
+# is_traveler(head, req) истинна сама по себе, и ветка доступа «руководитель/директор»
+# в add_fact_comment фактически не проверяется. Берём «Антипов Степан Александрович» —
+# тот же отдел, что у «Виноградов Алексей Евгеньевич» (см. test_module3.py). У его
+# категории (staff) лимита по СУММЕ на ж/д МСК↔СПб нет — только по КЛАССУ (не выше
+# «купе»), поэтому превышение вызываем transport_class="СВ". Проверяем это фактом:
+premise = check_limits(category="staff", destination_city="Санкт-Петербург",
+                       transport_type="ж/д", transport_class="СВ",
+                       transport_cost=6000, accommodation_cost=5000)
+check("предпосылка: класс СВ у staff даёт exceeded", premise["overall"] == "exceeded", premise)
+
+# Руководитель отдела, привязанный по ФИО к тому же отделу, что и Виноградов
 # (see test_module3.py/test_visibility.py) — иначе add_fact_comment отклонит по охвату
 # видимости (visibility.py): «первый попавшийся» dept_head-аккаунт из seed.py
 # («Руководитель отдела (тест)») не найден в справочнике сотрудников и не имеет отдела.
@@ -109,10 +124,10 @@ if head is None:
     head = User(full_name="Виноградов Алексей Евгеньевич", email="vino.head@medfarmu.ru",
                role=Role.DEPT_HEAD, password_hash=hash_password("x"))
     db.add(head); db.commit(); db.refresh(head)
-r5 = _mk()
+r5 = _mk(employee_name="Антипов Степан Александрович")
 apply_booking_fact(db, r5, BookingFact(
-    trip_number="7100005", transport_type="ж/д", transport_class="купе",
-    transport_cost=25000, accommodation_cost=5000)); db.commit()
+    trip_number="7100005", transport_type="ж/д", transport_class="СВ",
+    transport_cost=6000, accommodation_cost=5000)); db.commit()
 
 try:
     perform_action(db, r5, head, "approve", None, None); db.commit()
@@ -126,16 +141,36 @@ try:
 except _HTTPExc as exc:
     check("пустое пояснение отклонено (422)", exc.status_code == 422, exc.status_code)
 
+# Посторонний (не командируемый, не его руководитель, не директор) — доступа нет.
+outsider = db.query(User).filter(User.role.in_((Role.HR, Role.OFFICE_MANAGER))).first()
+try:
+    add_fact_comment(r5.id, FactCommentIn(comment="я тут ни при чём"), db, outsider)
+    check("посторонний отклонён", False, "исключения не было")
+except _HTTPExc as exc:
+    check("посторонний отклонён (403)", exc.status_code == 403, exc.status_code)
+
 out = add_fact_comment(r5.id, FactCommentIn(comment="Дешевле мест не было, поездка срочная"),
                        db, head)
-check("пояснение сохранено", out["ok"] is True and not out["needs_fact_explanation"], out)
+check("пояснение сохранено (руководитель)", out["ok"] is True and not out["needs_fact_explanation"], out)
 
 r5 = db.get(Request, r5.id)
 perform_action(db, r5, head, "approve", None, None); db.commit()
 check("после пояснения согласование прошло", r5.stage == Stage.DIRECTOR_REVIEW, r5.stage)
 
+# Директор — не командируемый, не руководитель отдела, но допущен на ЛЮБОМ этапе
+# (в т.ч. dept_head_review — именно этот случай раньше отклонял _require_view).
+r5b = _mk(employee_name="Антипов Степан Александрович")
+apply_booking_fact(db, r5b, BookingFact(
+    trip_number="7100005b", transport_type="ж/д", transport_class="СВ",
+    transport_cost=6000, accommodation_cost=5000)); db.commit()
+check("заявка директора на этапе руководителя отдела", r5b.stage == Stage.DEPT_HEAD_REVIEW, r5b.stage)
+out = add_fact_comment(r5b.id, FactCommentIn(comment="Директор подтверждает превышение"),
+                       db, director)
+check("пояснение сохранено (директор, чужой этап)",
+     out["ok"] is True and not out["needs_fact_explanation"], out)
+
 print("=== 8. Пояснение без превышения отклоняется ===")
-r6 = _mk()
+r6 = _mk(employee_name="Антипов Степан Александрович")
 try:
     add_fact_comment(r6.id, FactCommentIn(comment="просто так"), db, head)
     check("пояснение без превышения отклонено", False, "исключения не было")
@@ -143,10 +178,10 @@ except _HTTPExc as exc:
     check("пояснение без превышения отклонено (409)", exc.status_code == 409, exc.status_code)
 
 print("=== 9. Отказ работает даже при непоясненном превышении ===")
-r7 = _mk()
+r7 = _mk(employee_name="Антипов Степан Александрович")
 apply_booking_fact(db, r7, BookingFact(
-    trip_number="7100007", transport_type="ж/д", transport_class="купе",
-    transport_cost=25000, accommodation_cost=5000)); db.commit()
+    trip_number="7100007", transport_type="ж/д", transport_class="СВ",
+    transport_cost=6000, accommodation_cost=5000)); db.commit()
 perform_action(db, r7, head, "reject", "Поездка отменена", None); db.commit()
 check("отказ прошёл несмотря на превышение", r7.stage == Stage.REJECTED, r7.stage)
 
