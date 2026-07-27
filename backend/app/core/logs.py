@@ -26,4 +26,9 @@ def setup_logging() -> Path:
     handler._portal = True                    # метка «наш обработчик»
     root.addHandler(handler)
     root.setLevel(logging.INFO)
+
+    # uvicorn по умолчанию не пускает свои записи в общий журнал (propagate=False),
+    # из-за чего ошибки самого сервера (в т.ч. ответы 500) в файл не попадали.
+    logging.getLogger("uvicorn").propagate = True
+
     return LOG_FILE

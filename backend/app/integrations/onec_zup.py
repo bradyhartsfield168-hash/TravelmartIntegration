@@ -106,10 +106,12 @@ def create_trip_in_1c(req, employee=None) -> dict:
                     "calculated": data.get("calculated"), "visa": data.get("visa"),
                     "status": f"Командировка создана в 1С:ЗУП №{data.get('number')} "
                               f"от {data.get('date', '')}.{calc}{visa}"}
+        log.warning("1С отклонила создание командировки: %s", data.get("error"))
         return {"ok": False, "error": data.get("error"),
                 "status": f"1С отклонила создание командировки: {data.get('error')}"}
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:300]
+        log.warning("Ошибка 1С при создании командировки (HTTP %s): %s", exc.code, detail)
         return {"ok": False, "error": detail,
                 "status": f"Ошибка 1С при создании командировки (HTTP {exc.code}): {detail}"}
     except Exception as exc:  # сеть, таймаут, неверный ответ

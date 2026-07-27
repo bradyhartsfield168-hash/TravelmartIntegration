@@ -53,14 +53,25 @@ def make_backup(dest: Path | None = None) -> Path:
     """Делает одну копию (база + документы). Возвращает каталог копии.
 
     dest — куда класть (нужно тестам); без него берётся настройка BACKUP_DIR.
+
+    Копия сначала собирается во временном каталоге «<метка>.part» и только по
+    завершении переименовывается в «<метка>» — если процесс прервётся посреди
+    работы (второй одновременный запуск портала, отключение питания), в
+    backups останется недописанный «.part», а не каталог, похожий на целую
+    копию. BACKUP_NAME_RE такие каталоги не пропускает — ни cleanup(), ни
+    восстановление их не увидят.
     """
     root = Path(dest) if dest else _backup_root()
-    out = root / datetime.now().strftime("%Y-%m-%d_%H%M")
-    out.mkdir(parents=True, exist_ok=True)
+    name = datetime.now().strftime("%Y-%m-%d_%H%M")
+    part = root / f"{name}.part"
+    final = root / name
+    if part.exists():
+        shutil.rmtree(part, ignore_errors=True)
+    part.mkdir(parents=True, exist_ok=True)
 
     src = _db_path()
     src_con = sqlite3.connect(str(src))
-    dst_con = sqlite3.connect(str(out / src.name))
+    dst_con = sqlite3.connect(str(part / src.name))
     try:
         src_con.backup(dst_con)      # безопасная копия живой базы
     finally:
@@ -69,15 +80,19 @@ def make_backup(dest: Path | None = None) -> Path:
 
     storage = BACKEND_DIR / "storage"
     if storage.is_dir():
-        shutil.make_archive(str(out / "storage"), "zip", str(storage))
+        shutil.make_archive(str(part / "storage"), "zip", str(storage))
 
     if settings.BACKUP_EXTRA_DIR:
         try:
-            shutil.copytree(out, Path(settings.BACKUP_EXTRA_DIR) / out.name, dirs_exist_ok=True)
+            shutil.copytree(part, Path(settings.BACKUP_EXTRA_DIR) / name, dirs_exist_ok=True)
         except Exception as exc:
             # запасной каталог недоступен — основная копия уже сделана, это не провал
             log.warning("Дубль копии в запасной каталог не удался: %s", exc)
-    return out
+
+    if final.exists():
+        shutil.rmtree(final, ignore_errors=True)   # два запуска в одну минуту — берём последний
+    part.rename(final)
+    return final
 
 
 def cleanup(keep: int | None = None, dest: Path | None = None) -> int:
@@ -103,7 +118,11 @@ def cleanup(keep: int | None = None, dest: Path | None = None) -> int:
 
 
 def run_backup() -> Path | None:
-    """Копия + чистка. Все ошибки гасит и пишет в журнал — наружу не выпускает."""
+    """Копия + чистка. Все ошибки гасит и пишет в журнал — наружу не выпускает.
+
+    Копирует ВСЕГДА, без проверки возраста — эту проверку делает только стартовая
+    копия в start_backup_thread().
+    """
     try:
         out = make_backup()
         removed = cleanup()
@@ -114,14 +133,42 @@ def run_backup() -> Path | None:
         return None
 
 
+def _latest_backup_age_hours(dest: Path | None = None) -> float | None:
+    """Возраст самой свежей копии в часах. None — копий ещё нет.
+
+    Возраст берём из МЕТКИ ВРЕМЕНИ В ИМЕНИ каталога (формат ГГГГ-ММ-ДД_ЧЧММ), а не
+    из времени файла — так надёжнее переживает копирование/перенос каталога.
+    """
+    root = Path(dest) if dest else _backup_root()
+    if not root.is_dir():
+        return None
+    names = [p.name for p in root.iterdir() if p.is_dir() and BACKUP_NAME_RE.match(p.name)]
+    if not names:
+        return None
+    latest = datetime.strptime(max(names), "%Y-%m-%d_%H%M")
+    return (datetime.now() - latest).total_seconds() / 3600
+
+
 def start_backup_thread() -> None:
-    """Фоновая задача: копия сразу при старте, дальше раз в BACKUP_INTERVAL_HOURS."""
+    """Фоновая задача: копия при старте (если свежей нет), дальше раз в BACKUP_INTERVAL_HOURS.
+
+    Стартовая копия ПРОПУСКАЕТСЯ, если самая свежая копия моложе BACKUP_INTERVAL_HOURS —
+    иначе частые перезапуски портала за день вытеснили бы всю глубину хранения (BACKUP_KEEP).
+    Ручной запуск (`python -m app.services.backup`) и прямой вызов run_backup() эту проверку
+    не проходят — копируют всегда.
+    """
     import threading
 
     def _loop():
-        while True:
+        age = _latest_backup_age_hours()
+        if age is not None and age < settings.BACKUP_INTERVAL_HOURS:
+            log.info("Стартовая копия пропущена: самой свежей копии %.1f ч (интервал %d ч)",
+                      age, settings.BACKUP_INTERVAL_HOURS)
+        else:
             run_backup()
+        while True:
             time.sleep(max(1, settings.BACKUP_INTERVAL_HOURS) * 3600)
+            run_backup()
 
     threading.Thread(target=_loop, daemon=True, name="backup").start()
 

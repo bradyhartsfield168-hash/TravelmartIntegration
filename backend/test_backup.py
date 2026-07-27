@@ -57,7 +57,32 @@ left0 = sorted(p.name for p in tmp3.iterdir())
 check("keep=0 ничего не удаляет", removed0 == 0 and left0 == left, (removed0, left0))
 shutil.rmtree(tmp3, ignore_errors=True)
 
-print("=== 4. Журнал пишется в файл ===")
+print("=== 4. Копия атомарна: временный .part не остаётся и не считается копией ===")
+tmp4 = Path(tempfile.mkdtemp(prefix="portal_atomic_"))
+out4 = bk.make_backup(dest=tmp4)
+left4 = sorted(p.name for p in tmp4.iterdir())
+check("готовый каталог без .part в имени", ".part" not in out4.name, out4.name)
+check("временных .part каталогов не осталось", not any(n.endswith(".part") for n in left4), left4)
+check("BACKUP_NAME_RE не пропускает .part", bk.BACKUP_NAME_RE.match(out4.name + ".part") is None)
+# повторный запуск в ту же минуту не падает на «каталог уже существует»
+out4b = bk.make_backup(dest=tmp4)
+check("повторная копия в ту же минуту не падает", out4b.is_dir())
+shutil.rmtree(tmp4, ignore_errors=True)
+
+print("=== 5. Возраст самой свежей копии (для пропуска стартовой) ===")
+tmp5 = Path(tempfile.mkdtemp(prefix="portal_age_"))
+check("копий нет — возраст None", bk._latest_backup_age_hours(dest=tmp5) is None)
+(tmp5 / "2020-01-01_0000").mkdir()
+age_old = bk._latest_backup_age_hours(dest=tmp5)
+check("старая копия — возраст большой (> суток)", age_old is not None and age_old > 24, age_old)
+from datetime import datetime as _dt
+fresh_name = _dt.now().strftime("%Y-%m-%d_%H%M")
+(tmp5 / fresh_name).mkdir()
+age_fresh = bk._latest_backup_age_hours(dest=tmp5)
+check("свежая копия — возраст меньше часа", age_fresh is not None and age_fresh < 1, age_fresh)
+shutil.rmtree(tmp5, ignore_errors=True)
+
+print("=== 6. Журнал пишется в файл ===")
 setup_logging()
 logging.getLogger("portal.test").warning("проверка журнала")
 for h in logging.getLogger().handlers:
