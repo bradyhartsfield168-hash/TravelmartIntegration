@@ -4,7 +4,22 @@ REM  Запуск сервера портала согласования ком�
 REM  Сервер отдаёт и интерфейс, и API на одном порту 8000 — открывать
 REM  http://localhost:8000  (или http://192.168.1.222:8000 из сети компании).
 REM  Перед первым запуском собери интерфейс: cd frontend ^&^& npm run build
+REM  Останов — закрыть это окно или нажать Ctrl+C.
 REM ========================================================================
+set "PY=%~dp0backend\.venv\Scripts\python.exe"
+if not exist "%PY%" (
+    echo.
+    echo [ОШИБКА] Не найден Python проекта:
+    echo    %PY%
+    echo.
+    echo Окружение не создано или папка backend\.venv удалена.
+    echo Обратитесь к разработчику — без него сервер не запустится.
+    echo.
+    pause
+    exit /b 1
+)
 cd /d "%~dp0backend"
-set PATH=C:\Users\team666\python312\tools;%PATH%
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+"%PY%" -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+echo.
+echo Сервер остановлен.
+pause
