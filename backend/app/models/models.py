@@ -118,6 +118,12 @@ class Request(Base):
     over_limit_comment: Mapped[str | None] = mapped_column(Text)             # обязательный комментарий при превышении
     limit_result: Mapped[dict | None] = mapped_column(JSON)                  # снимок результата проверки лимитов
 
+    # Фактические данные о брони (от офис-менеджера, позже — из API партнёра) вместе
+    # с пересчитанным на них результатом проверки лимитов. Плановые цифры выше не трогаем —
+    # иначе расхождение план/факт будет не с чем сравнить.
+    booking_fact: Mapped[dict | None] = mapped_column(JSON)
+    fact_over_limit_comment: Mapped[str | None] = mapped_column(Text)        # пояснение по фактическому превышению
+
     stage: Mapped[str] = mapped_column(String(50), default=Stage.DEPT_HEAD_REVIEW, index=True)
     returned_by_director: Mapped[bool] = mapped_column(Boolean, default=False)  # пометка «возвращена директором»
 

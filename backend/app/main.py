@@ -42,6 +42,7 @@ with engine.connect() as _conn:
         "trip_composition VARCHAR(30)", "transport_type VARCHAR(20)", "transport_class VARCHAR(30)",
         "transport_cost FLOAT", "accommodation_cost FLOAT", "over_limit_comment TEXT",
         "limit_result JSON",
+        "booking_fact JSON", "fact_over_limit_comment TEXT",
     ):
         _safe_exec(_conn, f"ALTER TABLE requests ADD COLUMN {_col}")
     # Уникальность № командировки с сайта (NULL разрешён многократно — частичный индекс).
