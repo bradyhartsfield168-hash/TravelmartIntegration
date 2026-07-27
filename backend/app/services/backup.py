@@ -13,6 +13,7 @@
     .venv\\Scripts\\python.exe -m app.services.backup
 """
 import logging
+import re
 import shutil
 import sqlite3
 import time
@@ -25,6 +26,8 @@ log = logging.getLogger("portal.backup")
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]   # ...\backend
 ROOT_DIR = BACKEND_DIR.parent                       # корень проекта
+
+BACKUP_NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{4}$")  # формат метки времени копии
 
 
 def _db_path() -> Path:
@@ -81,13 +84,19 @@ def cleanup(keep: int | None = None, dest: Path | None = None) -> int:
     """Удаляет самые старые копии сверх keep. Возвращает число удалённых.
 
     Сортировка по имени каталога = сортировка по времени: формат метки это гарантирует.
+    Трогает только каталоги нашего формата (ГГГГ-ММ-ДД_ЧЧММ) — посторонние папки
+    в каталоге копий не трогаем никогда. keep <= 0 значит «хранить все» — ничего
+    не удаляется, каким бы старым ни было содержимое.
     """
     root = Path(dest) if dest else _backup_root()
     if not root.is_dir():
         return 0
     keep = settings.BACKUP_KEEP if keep is None else keep
-    dirs = sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.name)
-    old = dirs[:-keep] if keep > 0 else dirs
+    if keep <= 0:
+        return 0
+    dirs = sorted((p for p in root.iterdir() if p.is_dir() and BACKUP_NAME_RE.match(p.name)),
+                  key=lambda p: p.name)
+    old = dirs[:-keep]
     for p in old:
         shutil.rmtree(p, ignore_errors=True)
     return len(old)

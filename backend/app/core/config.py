@@ -83,7 +83,7 @@ class Settings(BaseSettings):
     # администратора). Сбой копирования никогда не роняет портал — только запись в журнал.
     BACKUP_ENABLED: bool = True
     BACKUP_DIR: str = ""                # пусто = <корень проекта>/backups
-    BACKUP_KEEP: int = 14               # сколько копий хранить
+    BACKUP_KEEP: int = 14               # сколько копий хранить; 0 или меньше — хранить все
     BACKUP_INTERVAL_HOURS: int = 24     # как часто делать копию
     BACKUP_EXTRA_DIR: str = ""          # запасной каталог (сетевая папка); пусто = не дублировать
 

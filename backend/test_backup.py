@@ -42,7 +42,22 @@ check("удалено 2 самых старых", removed == 2, removed)
 check("осталось 14", len(left) == 14, len(left))
 check("удалены именно старые", left[0] == "2026-07-03_1200", left[0])
 
-print("=== 3. Журнал пишется в файл ===")
+print("=== 3. Чистка трогает только свои каталоги, файлы не ломает, keep<=0 = хранить все ===")
+tmp3 = Path(tempfile.mkdtemp(prefix="portal_cleanup_safe_"))
+for i in range(1, 4):
+    (tmp3 / f"2026-07-{i:02d}_1200").mkdir()
+(tmp3 / "мои_заметки").mkdir()
+(tmp3 / "мусорный_файл.txt").write_text("не трогать", encoding="utf-8")
+removed = bk.cleanup(keep=1, dest=tmp3)
+left = sorted(p.name for p in tmp3.iterdir())
+check("посторонний каталог остался, лишние свои удалены", "мои_заметки" in left and removed == 2, (left, removed))
+check("файл не удалён и чистку не сломал", "мусорный_файл.txt" in left, left)
+removed0 = bk.cleanup(keep=0, dest=tmp3)
+left0 = sorted(p.name for p in tmp3.iterdir())
+check("keep=0 ничего не удаляет", removed0 == 0 and left0 == left, (removed0, left0))
+shutil.rmtree(tmp3, ignore_errors=True)
+
+print("=== 4. Журнал пишется в файл ===")
 setup_logging()
 logging.getLogger("portal.test").warning("проверка журнала")
 for h in logging.getLogger().handlers:
