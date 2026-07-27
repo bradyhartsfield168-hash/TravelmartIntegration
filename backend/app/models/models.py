@@ -12,17 +12,15 @@ from app.models.db import Base
 class Role:
     """Роли пользователей. Пока у всех полный доступ (по ТЗ), но роль храним."""
     DEPT_HEAD = "dept_head"            # Руководитель отдела командируемого сотрудника (ТЗ v4.0)
-    ADMIN_HEAD = "admin_head"          # Руководитель админ. отдела (устар.: выведен из цепочки)
     DIRECTOR = "director"              # Генеральный директор
     OFFICE_MANAGER = "office_manager"  # Офис-менеджер
-    HR = "hr"                          # HR-отдел
+    HR = "hr"                          # HR-отдел (в цепочке не участвует, но получает уведомления)
     EMPLOYEE = "employee"              # Обычный сотрудник
 
-    ALL = [DEPT_HEAD, ADMIN_HEAD, DIRECTOR, OFFICE_MANAGER, HR, EMPLOYEE]
+    ALL = [DEPT_HEAD, DIRECTOR, OFFICE_MANAGER, HR, EMPLOYEE]
 
     TITLES = {
         DEPT_HEAD: "Руководитель отдела",
-        ADMIN_HEAD: "Руководитель административного отдела",
         DIRECTOR: "Генеральный директор",
         OFFICE_MANAGER: "Офис-менеджер",
         HR: "HR-отдел",
@@ -33,11 +31,10 @@ class Role:
 class Stage:
     """Внутренние этапы заявки (пользователю показываем статус, а не этап)."""
     DEPT_HEAD_REVIEW = "dept_head_review"  # 1. Согласование руководителем отдела сотрудника (ТЗ v4.0)
-    ADMIN_REVIEW = "admin_review"          # устар.: этап админ. отдела (оставлен для миграции старых заявок)
     DIRECTOR_REVIEW = "director_review"    # 2. Согласование ген. директором
-    OFFICE_MANAGER = "office_manager"      # 3. Оформление билетов в TravelMart (офис-менеджер, схема-«мостик»)
-    HR_PROCESSING = "hr_processing"        # 4. Обработка HR
-    SBIS_SIGNING = "sbis_signing"          # 5. Создана в 1С → на подписании в СБИС (финальная точка приложения)
+    OFFICE_MANAGER = "office_manager"      # 3. Оформление билетов (сейчас вручную офис-менеджером,
+                                           #    позже — автоматически через API сервиса билетов)
+    SBIS_SIGNING = "sbis_signing"          # 4. Создана в 1С → на подписании в СБИС (финальная точка)
     CLOSED = "closed"                      # Завершено (устар. терминал, для старых заявок)
     REJECTED = "rejected"                  # Согласование невозможно (терминальный)
 
@@ -45,12 +42,10 @@ class Stage:
 
     TITLES = {
         DEPT_HEAD_REVIEW: "Согласование руководителем отдела",
-        ADMIN_REVIEW: "Проверка административным отделом",
         DIRECTOR_REVIEW: "Согласование генеральным директором",
         # Офис-менеджер оформляет билеты на TravelMart и вводит данные оформления в портал →
         # финализация (Титул + 1С + СБИС). При подключении API данные придут автоматически.
         OFFICE_MANAGER: "Оформление билетов (офис-менеджер)",
-        HR_PROCESSING: "Обработка HR-отделом",  # устар.: этап убран из цепочки, константа для миграции
         SBIS_SIGNING: "На подписании в СБИС",
         CLOSED: "Закрыто",
         REJECTED: "Отклонено",
@@ -104,7 +99,6 @@ class Request(Base):
     budget: Mapped[str | None] = mapped_column(String(50))                   # Бюджет, напр. «10 149 ₽»
     payer: Mapped[str | None] = mapped_column(String(50))                    # За счёт средств: МФД/МФО/ИП Бордей
     route_info: Mapped[str | None] = mapped_column(Text)                     # Описание маршрута/услуг
-    raw_data: Mapped[dict | None] = mapped_column(JSON)                      # Сырой снимок данных с сайта
 
     # Поля HR (Фаза 2)
     trip_type: Mapped[str | None] = mapped_column(String(10))                # Тип для Excel: МФД или МФО

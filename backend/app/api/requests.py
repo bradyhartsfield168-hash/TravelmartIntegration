@@ -57,7 +57,6 @@ def _timeline(req: Request) -> list[TimelineStep]:
         Decision.REJECTED: "отказано",
         Decision.RETURNED: "возвращено директором",
         Decision.TICKETS_ISSUED: "командировка оформлена",
-        Decision.CLOSED: "закрыто",
         Decision.VERIFIED: "проверено, передано в 1С/СБИС",
     }
 
@@ -300,7 +299,7 @@ def available_actions(request_id: int, db: Session = Depends(get_db),
 def set_notify_emails(request_id: int, data: dict[str, list[str]],
                       db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Изменить/добавить получателей писем по этапам (ТЗ: «на каждом этапе можно
-    поменять почту»). Ключи: admin_head, director, office_manager, hr, accounting,
+    поменять почту»). Ключи: dept_head, director, office_manager, hr, accounting,
     employee. Пустой список = вернуть получателя по умолчанию."""
     if user.role == Role.EMPLOYEE:
         raise HTTPException(status.HTTP_403_FORBIDDEN,

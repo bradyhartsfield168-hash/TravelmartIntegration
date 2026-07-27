@@ -18,7 +18,6 @@ from app.models.models import User, Role
 # руководителей отделов подключим позже (AD или создание администратором).
 STAFF = [
     ("Руководитель отдела (тест)", "dept.head@medfarmu.ru", Role.DEPT_HEAD),
-    ("Кабанова Валентина", "valentina.kabanova@medfarmu.ru", Role.ADMIN_HEAD),
     ("Бордей Николай", "nikolay.bordey@medfarmu.ru", Role.DIRECTOR),
     ("Захарченко Ирина", "irina.yudina@medfarmu.ru", Role.OFFICE_MANAGER),
     ("HR-отдел", "hr@medfarmu.ru", Role.HR),

@@ -32,7 +32,6 @@ log = logging.getLogger("portal.notify")
 # Адреса ролей по умолчанию (раздел 9 CLAUDE.md).
 ROLE_EMAILS = {
     "dept_head": "",  # у руководителя отдела нет общего адреса — берём из заявки (dept_head_email)
-    "admin_head": "valentina.kabanova@medfarmu.ru",
     "director": "nikolay.bordey@medfarmu.ru",
     "office_manager": "irina.yudina@medfarmu.ru",
     "hr": "hr@medfarmu.ru",
@@ -41,7 +40,6 @@ ROLE_EMAILS = {
 
 ROLE_TITLES = {
     "dept_head": "Руководитель отдела",
-    "admin_head": "Административный отдел",
     "director": "Генеральный директор",
     "office_manager": "Офис-менеджер",
     "hr": "HR-отдел",
@@ -92,7 +90,6 @@ def _chain_rows(db: Session, req) -> list[tuple[str, str, str]]:
         Decision.REJECTED: "отказано",
         Decision.RETURNED: "не согласовано, возвращена",
         Decision.TICKETS_ISSUED: "командировка оформлена",
-        Decision.CLOSED: "закрыто",
         Decision.VERIFIED: "проверено, передано в 1С/СБИС",
     }
     rows = []
