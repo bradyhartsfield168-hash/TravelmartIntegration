@@ -137,3 +137,13 @@ if _FRONTEND_DIST.is_dir():
                 and str(candidate).startswith(str(_FRONTEND_DIST.resolve()))):
             return FileResponse(candidate)
         return FileResponse(_FRONTEND_DIST / "index.html")
+
+
+# --- Резервные копии: копия при старте и дальше раз в сутки (настройки BACKUP_* в .env) ---
+@app.on_event("startup")
+def _start_backup():
+    from app.core.config import settings as _s
+    if not _s.BACKUP_ENABLED:
+        return
+    from app.services.backup import start_backup_thread
+    start_backup_thread()

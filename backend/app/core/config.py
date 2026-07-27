@@ -77,6 +77,16 @@ class Settings(BaseSettings):
     MAIL_TRAVELMART_SENDERS: str = "travelmart.ru,smart.travelmart.ru,vipservice.ru,advantage"
     MAIL_POLL_SECONDS: int = 120                # как часто опрашивать ящик (фоновая задача)
 
+    # --- Резервные копии (база + документы заявок) ---
+    # Копия кладётся в отдельный каталог с меткой времени: backups/2026-07-27_1830/.
+    # Работает фоновой задачей внутри портала: планировщик Windows недоступен (нет прав
+    # администратора). Сбой копирования никогда не роняет портал — только запись в журнал.
+    BACKUP_ENABLED: bool = True
+    BACKUP_DIR: str = ""                # пусто = <корень проекта>/backups
+    BACKUP_KEEP: int = 14               # сколько копий хранить
+    BACKUP_INTERVAL_HOURS: int = 24     # как часто делать копию
+    BACKUP_EXTRA_DIR: str = ""          # запасной каталог (сетевая папка); пусто = не дублировать
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 
