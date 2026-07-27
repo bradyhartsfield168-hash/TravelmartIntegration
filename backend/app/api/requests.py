@@ -411,9 +411,10 @@ def add_fact_comment(request_id: int, data: FactCommentIn, db: Session = Depends
 
     req.fact_over_limit_comment = comment
     log_action(db, "Пояснение по превышению лимитов (факт)", comment[:300], req.id, user)
-    notify_stage(db, req, "dept_head",
+    stage_role = "dept_head" if req.stage == Stage.DEPT_HEAD_REVIEW else "director"
+    notify_stage(db, req, stage_role,
                  f"Заявка №{req.id}: сотрудник пояснил превышение лимитов",
-                 f"Командируемый пояснил причину превышения: «{comment}». "
+                 f"{user.full_name} пояснил(а) причину превышения: «{comment}». "
                  "Заявку можно рассматривать.")
     db.commit()
     return {"ok": True, "fact_over_limit_comment": req.fact_over_limit_comment,

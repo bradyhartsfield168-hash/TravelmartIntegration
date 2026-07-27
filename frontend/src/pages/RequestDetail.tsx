@@ -484,7 +484,7 @@ export default function RequestDetailPage() {
             <Typography.Text strong>Пересчёт лимитов по фактическим данным</Typography.Text>
             <LimitResultView lr={req.booking_fact.limit_result} />
             {req.fact_over_limit_comment && (
-              <Typography.Text>Пояснение сотрудника: «{req.fact_over_limit_comment}»</Typography.Text>
+              <Typography.Text>Пояснение по превышению: «{req.fact_over_limit_comment}»</Typography.Text>
             )}
             {req.needs_fact_explanation && (
               <Alert type="error" showIcon

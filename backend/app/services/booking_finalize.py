@@ -3,6 +3,7 @@
 Источник данных не важен: сейчас их вводит офис-менеджер вручную, позже придут по API
 (integrations/travelmart.py). «Титул» собирается из ДАННЫХ, а не из PDF-билетов.
 """
+import logging
 from dataclasses import dataclass
 from datetime import date
 
@@ -59,6 +60,10 @@ def finalize_from_booking(db: Session, req: Request, booking: BookingData,
 
     # Фактические данные брони: сверяем с лимитами и сохраняем расхождение план/факт.
     # Заявка здесь уже согласована, поэтому остановить её нечем — только фиксация.
+    # Вид, класс и стоимость проживания у нас по факту не появляются на этом этапе —
+    # передаём None, а не плановые значения заявки: иначе в снимок факта попадут
+    # плановые цифры, и интерфейс выдаст их за наблюдённые. apply_booking_fact сам
+    # подставит плановые значения заявки для проверки лимитов, когда поле факта пусто.
     # Сбой сверки не имеет права прервать финализацию: «Титул», письма и 1С важнее.
     try:
         from app.services.booking_fact import BookingFact, apply_booking_fact
@@ -67,13 +72,12 @@ def finalize_from_booking(db: Session, req: Request, booking: BookingData,
             date_departure=booking.date_departure,
             date_arrival=booking.date_arrival,
             destination_city=booking.destination_city,
-            transport_type=req.transport_type,
-            transport_class=req.transport_class,
+            transport_type=None,
+            transport_class=None,
             transport_cost=booking.transport_cost,
-            accommodation_cost=req.accommodation_cost,
+            accommodation_cost=None,
         ), actor=actor)
     except Exception:
-        import logging
         logging.getLogger("portal.fact").exception(
             "Сверка фактической брони с лимитами не удалась (заявка %s)", req.id)
 

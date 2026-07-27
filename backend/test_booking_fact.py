@@ -197,6 +197,7 @@ check("лимиты пересчитаны на факте",
       (r8.booking_fact or {}).get("limit_result", {}).get("overall") == "exceeded",
       (r8.booking_fact or {}).get("limit_result", {}).get("overall"))
 check("финализация не остановлена", r8.stage == Stage.SBIS_SIGNING, r8.stage)
+check("завершённая заявка пояснения не требует", needs_fact_explanation(r8) is False, r8.stage)
 
 for _id in created:
     r = db.get(Request, _id)

@@ -25,7 +25,7 @@ log = logging.getLogger("portal.fact")
 # Этапы, на которых заявка ещё согласуется: здесь превышение по факту останавливает её.
 APPROVAL_STAGES = (Stage.DEPT_HEAD_REVIEW, Stage.DIRECTOR_REVIEW)
 # Терминальные этапы: заявка закрыта, задним числом её не меняем.
-FINAL_STAGES = (Stage.REJECTED, Stage.SBIS_SIGNING)
+FINAL_STAGES = (Stage.REJECTED, Stage.SBIS_SIGNING, Stage.CLOSED)
 
 
 @dataclass
@@ -51,10 +51,12 @@ def _fingerprint(fact: BookingFact) -> str:
 
 
 def needs_fact_explanation(req: Request) -> bool:
-    """Заявка ждёт пояснения: по факту превышение, а пояснения сотрудника нет."""
+    """Заявка ждёт пояснения: по факту превышение, пояснения нет, и заявка ещё
+    согласуется (на закрытой/отклонённой/оформленной заявке останавливать нечего)."""
     snap = req.booking_fact or {}
     exceeded = (snap.get("limit_result") or {}).get("overall") == "exceeded"
-    return bool(exceeded) and not (req.fact_over_limit_comment or "").strip()
+    return (bool(exceeded) and not (req.fact_over_limit_comment or "").strip()
+            and req.stage in APPROVAL_STAGES)
 
 
 def _safe_notify(db: Session, req: Request, role_key: str, subject: str, intro: str) -> None:
@@ -98,7 +100,7 @@ def apply_booking_fact(db: Session, req: Request, fact: BookingFact, actor=None)
 
     req.booking_fact = {
         "fingerprint": fingerprint,
-        "received_at": datetime.now().isoformat(timespec="seconds"),
+        "received_at": datetime.utcnow().isoformat(timespec="seconds"),
         "fact": {k: (v.isoformat() if isinstance(v, date) else v)
                  for k, v in asdict(fact).items()},
         "limit_result": result,
@@ -114,6 +116,11 @@ def apply_booking_fact(db: Session, req: Request, fact: BookingFact, actor=None)
                      f"Заявка №{req.id}: превышение лимитов по фактической броне",
                      "По фактическим данным брони обнаружено превышение лимитов. Откройте "
                      "заявку и поясните причину — без пояснения её нельзя согласовать.")
+        stage_role = "dept_head" if req.stage == Stage.DEPT_HEAD_REVIEW else "director"
+        _safe_notify(db, req, stage_role,
+                     f"Заявка №{req.id}: остановлена до пояснения по превышению лимитов",
+                     "По фактическим данным брони обнаружено превышение лимитов. Заявка "
+                     "остановлена, пока командируемый не пояснит причину.")
         log_action(db, "Факт брони: превышение лимитов",
                    "заявка остановлена до пояснения сотрудника", req.id, actor)
     elif exceeded:
