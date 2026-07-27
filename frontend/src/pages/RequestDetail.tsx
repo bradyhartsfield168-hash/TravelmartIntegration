@@ -6,7 +6,9 @@ import {
 import { UploadOutlined, FileExcelOutlined, FilePdfOutlined, DownloadOutlined } from '@ant-design/icons'
 import { useNavigate, useParams } from 'react-router-dom'
 import dayjs from 'dayjs'
-import { api, errorText, type AvailableAction, type RequestDetail, type User } from '../api'
+import {
+  api, addFactComment, errorText, type AvailableAction, type LimitResult, type RequestDetail, type User,
+} from '../api'
 import { StageBanner, StageBackground } from '../scenes'
 
 const statusColor: Record<string, string> = {
@@ -37,6 +39,39 @@ const lineTag = (s: string) => (s === 'ok' ? 'green' : s === 'exceeded' ? 'red' 
 
 // Кнопки с «положительным» действием — синие, отказы — красные
 const dangerActions = new Set(['reject', 'return'])
+
+// Итог автопроверки лимитов (тег по overall + таблица lines) — переиспользуется
+// и для плановых, и для фактических данных, чтобы не заводить второй такой же блок.
+function LimitResultView({ lr }: { lr: LimitResult }) {
+  return (
+    <Space direction="vertical" size={10} style={{ width: '100%' }}>
+      <Space wrap>
+        <Tag color={overallColor[lr.overall] ?? 'blue'} style={{ fontSize: 14 }}>
+          {lr.overall_title
+            ?? (lr.overall === 'within' ? 'В пределах лимитов'
+              : lr.overall === 'exceeded' ? 'Есть превышение лимитов'
+              : lr.overall === 'insufficient' ? 'Недостаточно данных'
+              : 'Не проверяется')}
+        </Tag>
+        <Typography.Text type="secondary">Категория: {lr.category_title}</Typography.Text>
+      </Space>
+      <Table rowKey="item" dataSource={lr.lines} size="small" pagination={false}
+        columns={[
+          { title: 'Показатель', dataIndex: 'item' },
+          { title: 'В заявке', dataIndex: 'value', width: 150 },
+          { title: 'Лимит', dataIndex: 'limit', width: 160 },
+          {
+            title: 'Итог', dataIndex: 'status', width: 130,
+            render: (s: string) => (
+              <Tag color={lineTag(s)}>
+                {s === 'ok' ? 'в пределах' : s === 'exceeded' ? 'превышение' : 'нет данных'}
+              </Tag>
+            ),
+          },
+        ]} />
+    </Space>
+  )
+}
 
 interface AuditRow { id: number; user_name: string | null; action: string; details: string | null; created_at: string }
 interface MailRow { id: number; to_email: string; subject: string; send_status: string; created_at: string }
@@ -74,6 +109,9 @@ export default function RequestDetailPage() {
   const [notifyOpen, setNotifyOpen] = useState(false)
   const [notifyValues, setNotifyValues] = useState<Record<string, string>>({})
   const [notifySaving, setNotifySaving] = useState(false)
+  // Пояснение сотрудника по превышению лимитов на фактической брони
+  const [factComment, setFactComment] = useState('')
+  const [factSaving, setFactSaving] = useState(false)
 
   const load = useCallback(async () => {
     const [r, a] = await Promise.all([
@@ -190,6 +228,46 @@ export default function RequestDetailPage() {
       message.error(errorText(e))
     } finally {
       setNotifySaving(false)
+    }
+  }
+
+  // --- Фактические данные брони: строки «план → факт» и пояснение по превышению ---
+  const fmtMoney = (v: number | null | undefined, suffix = '₽') =>
+    v != null ? `${v.toLocaleString('ru-RU')} ${suffix}` : '—'
+  const factData = req.booking_fact?.fact
+  const factRows: { item: string; plan: string; fact: string }[] = []
+  if (factData) {
+    if (factData.transport_cost != null) {
+      factRows.push({ item: 'Стоимость билетов', plan: fmtMoney(req.transport_cost), fact: fmtMoney(factData.transport_cost) })
+    }
+    if (factData.accommodation_cost != null) {
+      factRows.push({ item: 'Проживание', plan: fmtMoney(req.accommodation_cost, '₽/сутки'), fact: fmtMoney(factData.accommodation_cost, '₽/сутки') })
+    }
+    if (factData.transport_class) {
+      factRows.push({ item: 'Класс билета', plan: req.transport_class ?? '—', fact: factData.transport_class })
+    }
+    if (factData.destination_city) {
+      factRows.push({ item: 'Город назначения', plan: req.destination_city ?? '—', fact: factData.destination_city })
+    }
+  }
+  // Пояснение вправе дать: сам командируемый, его руководитель отдела или директор
+  const canExplainFact = req.is_mine || me?.role === 'dept_head' || me?.role === 'director'
+
+  const doFactComment = async () => {
+    if (!factComment.trim()) {
+      message.warning('Пояснение не может быть пустым — укажите причину превышения.')
+      return
+    }
+    setFactSaving(true)
+    try {
+      await addFactComment(req.id, factComment.trim())
+      message.success('Пояснение отправлено')
+      setFactComment('')
+      await load()
+    } catch (e) {
+      message.error(errorText(e))
+    } finally {
+      setFactSaving(false)
     }
   }
 
@@ -380,34 +458,48 @@ export default function RequestDetailPage() {
       {req.limit_result && (
         <Card title="Проверка лимитов">
           <Space direction="vertical" size={10} style={{ width: '100%' }}>
-            <Space wrap>
-              <Tag color={overallColor[req.limit_result.overall] ?? 'blue'} style={{ fontSize: 14 }}>
-                {req.limit_result.overall_title
-                  ?? (req.limit_result.overall === 'within' ? 'В пределах лимитов'
-                    : req.limit_result.overall === 'exceeded' ? 'Есть превышение лимитов'
-                    : req.limit_result.overall === 'insufficient' ? 'Недостаточно данных'
-                    : 'Не проверяется')}
-              </Tag>
-              <Typography.Text type="secondary">Категория: {req.limit_result.category_title}</Typography.Text>
-            </Space>
             {req.over_limit_comment && (
               <Alert type="warning" showIcon message="Комментарий сотрудника к превышению"
                 description={`«${req.over_limit_comment}»`} />
             )}
-            <Table rowKey="item" dataSource={req.limit_result.lines} size="small" pagination={false}
-              columns={[
-                { title: 'Показатель', dataIndex: 'item' },
-                { title: 'В заявке', dataIndex: 'value', width: 150 },
-                { title: 'Лимит', dataIndex: 'limit', width: 160 },
-                {
-                  title: 'Итог', dataIndex: 'status', width: 130,
-                  render: (s: string) => (
-                    <Tag color={lineTag(s)}>
-                      {s === 'ok' ? 'в пределах' : s === 'exceeded' ? 'превышение' : 'нет данных'}
-                    </Tag>
-                  ),
-                },
-              ]} />
+            <LimitResultView lr={req.limit_result} />
+          </Space>
+        </Card>
+      )}
+
+      {req.booking_fact && (
+        <Card title="Фактические данные брони">
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Typography.Text type="secondary">
+              Получено: {dayjs(req.booking_fact.received_at).format('DD.MM.YYYY HH:mm')}
+            </Typography.Text>
+            {factRows.length > 0 && (
+              <Table rowKey="item" dataSource={factRows} size="small" pagination={false}
+                columns={[
+                  { title: 'Показатель', dataIndex: 'item' },
+                  { title: 'План', dataIndex: 'plan', width: 200 },
+                  { title: 'Факт', dataIndex: 'fact', width: 200 },
+                ]} />
+            )}
+            <Typography.Text strong>Пересчёт лимитов по фактическим данным</Typography.Text>
+            <LimitResultView lr={req.booking_fact.limit_result} />
+            {req.fact_over_limit_comment && (
+              <Typography.Text>Пояснение сотрудника: «{req.fact_over_limit_comment}»</Typography.Text>
+            )}
+            {req.needs_fact_explanation && (
+              <Alert type="error" showIcon
+                message="Заявка остановлена: требуется пояснение сотрудника, почему превышены лимиты" />
+            )}
+            {req.needs_fact_explanation && canExplainFact && (
+              <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                <Input.TextArea rows={3} value={factComment}
+                  onChange={(e) => setFactComment(e.target.value)}
+                  placeholder="Поясните причину превышения..." />
+                <Button type="primary" loading={factSaving} onClick={doFactComment}>
+                  Отправить пояснение
+                </Button>
+              </Space>
+            )}
           </Space>
         </Card>
       )}

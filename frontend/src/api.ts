@@ -63,6 +63,24 @@ export interface LimitResult {
   approver?: string
 }
 
+// Фактические данные о брони (снимок): пришли извне, сверены с планом и пересчитаны лимиты
+export interface BookingFactData {
+  trip_number: string | null
+  date_departure: string | null
+  date_arrival: string | null
+  destination_city: string | null
+  transport_type: string | null
+  transport_class: string | null
+  transport_cost: number | null
+  accommodation_cost: number | null
+}
+
+export interface BookingFact {
+  received_at: string
+  fact: BookingFactData
+  limit_result: LimitResult
+}
+
 export interface RequestItem {
   id: number
   external_id: string | null
@@ -97,6 +115,10 @@ export interface RequestItem {
   accommodation_cost: number | null
   over_limit_comment: string | null
   limit_result: LimitResult | null
+  // --- Фактическая бронь (сверка план/факт) ---
+  booking_fact: BookingFact | null
+  fact_over_limit_comment: string | null
+  needs_fact_explanation: boolean
   created_at: string
   updated_at: string
 }
@@ -120,6 +142,10 @@ export interface AvailableAction {
   title: string
   comment_required: boolean
 }
+
+// Пояснение сотрудника, почему фактическая бронь превысила лимиты
+export const addFactComment = (id: number, comment: string) =>
+  api.post(`/requests/${id}/fact-comment`, { comment })
 
 // Достаёт понятный текст ошибки из ответа сервера
 export function errorText(e: unknown): string {
