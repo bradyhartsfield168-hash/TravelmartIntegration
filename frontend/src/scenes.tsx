@@ -835,13 +835,11 @@ function SceneLuxuryJet() {
 // Фон карточки заявки по этапу: путь «уютного улёта из офиса»
 export function StageBackground({ stage }: { stage: string }) {
   switch (stage) {
-    case 'admin_review':
     case 'dept_head_review':
       return <OfficeScene variant="evening" />   // вечер: заявка создана, мечта близко
     case 'director_review':
       return <OfficeScene variant="night" />     // ночь: решение за директором
     case 'office_manager':
-    case 'hr_processing':
       return <SceneLuxuryJet />                  // элитный джет над мегаполисами на закате
     case 'sbis_signing':
     case 'closed':
@@ -1028,12 +1026,9 @@ function BannerRejected() {
 // Баннер по этапу заявки (полоса под заголовком) — как и был
 export function StageBanner({ stage }: { stage: string }) {
   switch (stage) {
-    case 'admin_review':
-      return <BannerAdmin />
     case 'director_review':
       return <BannerDirector />
     case 'office_manager':
-    case 'hr_processing':
       return <BannerPacked />
     case 'closed':
       return <BannerSunset />
