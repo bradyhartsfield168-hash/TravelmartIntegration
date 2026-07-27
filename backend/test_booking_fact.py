@@ -185,6 +185,19 @@ apply_booking_fact(db, r7, BookingFact(
 perform_action(db, r7, head, "reject", "Поездка отменена", None); db.commit()
 check("отказ прошёл несмотря на превышение", r7.stage == Stage.REJECTED, r7.stage)
 
+print("=== 10. Финализация оформления записывает факт ===")
+from app.services.booking_finalize import BookingData, finalize_from_booking
+r8 = _mk(stage=Stage.OFFICE_MANAGER)
+finalize_from_booking(db, r8, BookingData(
+    passenger="Антипов Степан Александрович", date_departure=d1, date_arrival=d2,
+    destination_city="Санкт-Петербург", trip_number="7100008",
+    transport_cost=25000), ticket_pdfs=None); db.commit()
+check("факт записан при финализации", bool(r8.booking_fact), r8.booking_fact)
+check("лимиты пересчитаны на факте",
+      (r8.booking_fact or {}).get("limit_result", {}).get("overall") == "exceeded",
+      (r8.booking_fact or {}).get("limit_result", {}).get("overall"))
+check("финализация не остановлена", r8.stage == Stage.SBIS_SIGNING, r8.stage)
+
 for _id in created:
     r = db.get(Request, _id)
     if r:

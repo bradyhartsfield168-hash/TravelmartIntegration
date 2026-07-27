@@ -57,6 +57,26 @@ def finalize_from_booking(db: Session, req: Request, booking: BookingData,
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             "Не указана цель поездки — заполните её в заявке.")
 
+    # Фактические данные брони: сверяем с лимитами и сохраняем расхождение план/факт.
+    # Заявка здесь уже согласована, поэтому остановить её нечем — только фиксация.
+    # Сбой сверки не имеет права прервать финализацию: «Титул», письма и 1С важнее.
+    try:
+        from app.services.booking_fact import BookingFact, apply_booking_fact
+        apply_booking_fact(db, req, BookingFact(
+            trip_number=booking.trip_number,
+            date_departure=booking.date_departure,
+            date_arrival=booking.date_arrival,
+            destination_city=booking.destination_city,
+            transport_type=req.transport_type,
+            transport_class=req.transport_class,
+            transport_cost=booking.transport_cost,
+            accommodation_cost=req.accommodation_cost,
+        ), actor=actor)
+    except Exception:
+        import logging
+        logging.getLogger("portal.fact").exception(
+            "Сверка фактической брони с лимитами не удалась (заявка %s)", req.id)
+
     # «Титул» из данных (без PDF-парсинга)
     trip = TripDates(date_departure=booking.date_departure, date_arrival=booking.date_arrival,
                      destination_city=booking.destination_city, passenger=booking.passenger,
