@@ -123,6 +123,10 @@ class RequestOut(BaseModel):
     accommodation_cost: float | None = None
     over_limit_comment: str | None = None
     limit_result: dict | None = None
+    # Фактическая бронь: снимок факта + пересчёт лимитов, пояснение и признак «ждём пояснения»
+    booking_fact: dict | None = None
+    fact_over_limit_comment: str | None = None
+    needs_fact_explanation: bool = False
     # Пометки видимости (модуль 2): проставляются в списке и карточке
     is_mine: bool = False
     in_my_queue: bool = False
@@ -141,3 +145,8 @@ class ActionIn(BaseModel):
     action: str                      # approve / reject / return / tickets_issued / close
     comment: str | None = None
     expected_stage: str | None = None  # защита от двойных нажатий: какой этап видел пользователь
+
+
+class FactCommentIn(BaseModel):
+    """Пояснение сотрудника, почему фактическая бронь превысила лимиты."""
+    comment: str

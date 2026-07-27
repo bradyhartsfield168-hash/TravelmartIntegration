@@ -93,6 +93,63 @@ res = apply_booking_fact(db, r4, BookingFact(trip_number="7100004", transport_co
 check("не применён", res["applied"] is False, res)
 check("снимок не появился", not r4.booking_fact)
 
+print("=== 7. Блокировка согласования и пояснение через эндпоинт ===")
+from fastapi import HTTPException as _HTTPExc
+from app.services.workflow import perform_action, WorkflowError
+from app.api.requests import add_fact_comment
+from app.schemas.schemas import FactCommentIn
+
+# Нужен руководитель отдела, привязанный по ФИО к тому же отделу, что и Виноградов
+# (see test_module3.py/test_visibility.py) — иначе add_fact_comment отклонит по охвату
+# видимости (visibility.py): «первый попавшийся» dept_head-аккаунт из seed.py
+# («Руководитель отдела (тест)») не найден в справочнике сотрудников и не имеет отдела.
+head = db.query(User).filter(User.full_name == "Виноградов Алексей Евгеньевич").first()
+if head is None:
+    from app.core.security import hash_password
+    head = User(full_name="Виноградов Алексей Евгеньевич", email="vino.head@medfarmu.ru",
+               role=Role.DEPT_HEAD, password_hash=hash_password("x"))
+    db.add(head); db.commit(); db.refresh(head)
+r5 = _mk()
+apply_booking_fact(db, r5, BookingFact(
+    trip_number="7100005", transport_type="ж/д", transport_class="купе",
+    transport_cost=25000, accommodation_cost=5000)); db.commit()
+
+try:
+    perform_action(db, r5, head, "approve", None, None); db.commit()
+    check("согласование заблокировано", False, "исключения не было")
+except WorkflowError as exc:
+    check("согласование заблокировано (409)", exc.status_code == 409, exc.status_code)
+
+try:
+    add_fact_comment(r5.id, FactCommentIn(comment="   "), db, head)
+    check("пустое пояснение отклонено", False, "исключения не было")
+except _HTTPExc as exc:
+    check("пустое пояснение отклонено (422)", exc.status_code == 422, exc.status_code)
+
+out = add_fact_comment(r5.id, FactCommentIn(comment="Дешевле мест не было, поездка срочная"),
+                       db, head)
+check("пояснение сохранено", out["ok"] is True and not out["needs_fact_explanation"], out)
+
+r5 = db.get(Request, r5.id)
+perform_action(db, r5, head, "approve", None, None); db.commit()
+check("после пояснения согласование прошло", r5.stage == Stage.DIRECTOR_REVIEW, r5.stage)
+
+print("=== 8. Пояснение без превышения отклоняется ===")
+r6 = _mk()
+try:
+    add_fact_comment(r6.id, FactCommentIn(comment="просто так"), db, head)
+    check("пояснение без превышения отклонено", False, "исключения не было")
+except _HTTPExc as exc:
+    check("пояснение без превышения отклонено (409)", exc.status_code == 409, exc.status_code)
+
+print("=== 9. Отказ работает даже при непоясненном превышении ===")
+r7 = _mk()
+apply_booking_fact(db, r7, BookingFact(
+    trip_number="7100007", transport_type="ж/д", transport_class="купе",
+    transport_cost=25000, accommodation_cost=5000)); db.commit()
+perform_action(db, r7, head, "reject", "Поездка отменена", None); db.commit()
+check("отказ прошёл несмотря на превышение", r7.stage == Stage.REJECTED, r7.stage)
+
 for _id in created:
     r = db.get(Request, _id)
     if r:

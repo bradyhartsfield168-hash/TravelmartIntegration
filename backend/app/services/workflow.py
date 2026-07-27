@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.models.models import Request, Decision, Stage, User, Role
 from app.services.audit import log_action
+from app.services.booking_fact import needs_fact_explanation
 from app.services.notify import notify_stage
 
 
@@ -77,6 +78,14 @@ def perform_action(db: Session, req: Request, user: User, action: str,
             f"Это действие доступно только роли «{Role.TITLES[required_role]}». "
             f"Вы вошли как «{Role.TITLES.get(user.role, user.role)}».",
             http_status.HTTP_403_FORBIDDEN)
+
+    # Превышение лимитов по ФАКТИЧЕСКОЙ броне останавливает движение вперёд: согласовать
+    # нельзя, пока сотрудник не пояснит причину. Отказ и возврат при этом разрешены —
+    # иначе заявка с молчащим сотрудником зависла бы навсегда.
+    if action == "approve" and needs_fact_explanation(req):
+        raise WorkflowError(
+            "По фактическим данным брони обнаружено превышение лимитов. Заявку нельзя "
+            "согласовать, пока командируемый сотрудник не пояснит причину превышения.")
 
     comment = (comment or "").strip() or None
 

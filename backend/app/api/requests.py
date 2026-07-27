@@ -8,6 +8,7 @@ from app.models.db import get_db
 from app.models.models import Request, Decision, Stage, User, Role, AuditLog, Notification
 from app.schemas.schemas import (
     RequestCreateIn, RequestOut, RequestDetailOut, DecisionOut, TimelineStep, ActionIn,
+    FactCommentIn,
 )
 from app.services.audit import log_action
 from app.services.notify import notify_stage, ROLE_EMAILS, ROLE_TITLES
@@ -22,6 +23,11 @@ def _require_view(db: Session, user: User, req: Request) -> None:
     """403, если заявка вне охвата вошедшего (для под-ресурсов заявки)."""
     if not can_view(user, req, viewer_department(db, user), request_department(db, req)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Эта заявка вне вашего доступа")
+
+
+def _needs_fact_explanation(req: Request) -> bool:
+    from app.services.booking_fact import needs_fact_explanation
+    return needs_fact_explanation(req)
 
 
 def _request_out(req: Request) -> dict:
@@ -42,6 +48,9 @@ def _request_out(req: Request) -> dict:
         "transport_type": req.transport_type, "transport_class": req.transport_class,
         "transport_cost": req.transport_cost, "accommodation_cost": req.accommodation_cost,
         "over_limit_comment": req.over_limit_comment, "limit_result": req.limit_result,
+        "booking_fact": req.booking_fact,
+        "fact_over_limit_comment": req.fact_over_limit_comment,
+        "needs_fact_explanation": _needs_fact_explanation(req),
         "created_at": req.created_at, "updated_at": req.updated_at,
     }
 
@@ -366,3 +375,42 @@ def get_notifications(request_id: int, db: Session = Depends(get_db),
                       .order_by(Notification.id)).all()
     return [{"id": r.id, "to_email": r.to_email, "subject": r.subject,
              "body": r.body, "send_status": r.send_status, "created_at": r.created_at} for r in rows]
+
+
+@router.post("/{request_id}/fact-comment")
+def add_fact_comment(request_id: int, data: FactCommentIn, db: Session = Depends(get_db),
+                     user: User = Depends(get_current_user)):
+    """Пояснение сотрудника, почему фактическая бронь превысила лимиты.
+    Пока пояснения нет, заявку нельзя согласовать (проверка в машине состояний)."""
+    from app.services.booking_fact import needs_fact_explanation
+    from app.services.visibility import is_traveler
+
+    req = db.get(Request, request_id)
+    if req is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+    _require_view(db, user, req)
+    # Командируемый, его руководитель или директор. Руководитель и директор допущены
+    # намеренно: у реального сотрудника может не быть учётной записи (нет Active Directory),
+    # и без этого запаса процесс встал бы намертво.
+    if not (is_traveler(user, req) or user.role in (Role.DEPT_HEAD, Role.DIRECTOR)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Пояснение по превышению может дать командируемый сотрудник, "
+                            "его руководитель или генеральный директор.")
+    if not needs_fact_explanation(req):
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "Пояснение не требуется: превышения лимитов по фактической "
+                            "броне нет.")
+    comment = (data.comment or "").strip()
+    if not comment:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "Пояснение не может быть пустым — укажите причину превышения.")
+
+    req.fact_over_limit_comment = comment
+    log_action(db, "Пояснение по превышению лимитов (факт)", comment[:300], req.id, user)
+    notify_stage(db, req, "dept_head",
+                 f"Заявка №{req.id}: сотрудник пояснил превышение лимитов",
+                 f"Командируемый пояснил причину превышения: «{comment}». "
+                 "Заявку можно рассматривать.")
+    db.commit()
+    return {"ok": True, "fact_over_limit_comment": req.fact_over_limit_comment,
+            "needs_fact_explanation": False}
