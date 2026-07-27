@@ -4,8 +4,14 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+import logging
+
+from app.core.logs import setup_logging
 from app.models.db import Base, engine
 from app.api import auth, requests as requests_api, files as files_api
+
+setup_logging()
+log = logging.getLogger("portal.main")
 
 # Создаём таблицы, если их ещё нет (для старта достаточно; позже — миграции Alembic)
 Base.metadata.create_all(bind=engine)
@@ -18,8 +24,12 @@ def _safe_exec(conn, sql: str):
     try:
         conn.execute(_sql_text(sql))
         conn.commit()
-    except Exception:
-        pass
+    except Exception as exc:
+        # «колонка уже есть» — обычное дело при каждом старте, это не сбой.
+        # Всё остальное — настоящая проблема со структурой базы, её надо видеть.
+        known = "duplicate column" in str(exc).lower()
+        log.log(logging.DEBUG if known else logging.WARNING,
+                "Мини-миграция не выполнена (%s): %s", sql[:60], exc)
 
 
 with engine.connect() as _conn:
@@ -92,7 +102,7 @@ def _start_mail_poller():
                 with SessionLocal() as db:
                     poll_and_attach(db, mark_seen=True)
             except Exception:
-                pass  # сбой чтения почты не должен ронять сервер
+                log.exception("Сбой авточтения почты")  # сервер не роняем, но след остаётся
             time.sleep(max(30, _s.MAIL_POLL_SECONDS))
 
     threading.Thread(target=_loop, daemon=True, name="mail-poller").start()

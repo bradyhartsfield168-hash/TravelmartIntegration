@@ -13,6 +13,7 @@
 SMTP_PASSWORD (пароль приложения Яндекса, НЕ обычный пароль от почты).
 Сбой отправки не ломает согласование: статус ошибки записывается в журнал.
 """
+import logging
 import smtplib
 import ssl
 from datetime import datetime
@@ -25,6 +26,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.models import Notification, Decision, Stage
+
+log = logging.getLogger("portal.notify")
 
 # Адреса ролей по умолчанию (раздел 9 CLAUDE.md).
 ROLE_EMAILS = {
@@ -290,6 +293,7 @@ def plan_email(db: Session, request_id: int | None, to_email: str, subject: str,
             status = "ошибка: почта не приняла логин/пароль (нужен пароль приложения Яндекса)"
         except Exception as exc:  # сеть, таймаут и т.п. — фиксируем, но не роняем процесс
             status = f"ошибка отправки: {exc.__class__.__name__}"
+            log.warning("Письмо «%s» на %s не отправлено: %s", subject, to_email, exc)
 
     db.add(Notification(
         request_id=request_id, to_email=journal_to,

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import email
 import imaplib
+import logging
 import re
 from dataclasses import dataclass, field
 from email.header import decode_header, make_header
@@ -28,6 +29,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.models import Request, FileRecord, Stage
 from app.services.excel_service import STORAGE_DIR
+
+log = logging.getLogger("portal.mail")
 
 
 # ----------------------------- Модель разобранного письма -----------------------------
@@ -71,6 +74,7 @@ def test_connection() -> dict:
         return {"ok": True, "status": f"Подключение к {settings.MAIL_IMAP_USER} успешно: "
                 f"всего писем {len(total)}, непрочитанных {len(unseen)}."}
     except Exception as exc:
+        log.warning("Нет доступа к ящику %s: %s", settings.MAIL_IMAP_USER, exc)
         return {"ok": False, "status": f"Нет доступа к ящику: {exc.__class__.__name__}: {exc}"}
 
 
@@ -81,7 +85,8 @@ def _decode(value: str | None) -> str:
         return ""
     try:
         return str(make_header(decode_header(value)))
-    except Exception:
+    except Exception as exc:
+        log.debug("Заголовок письма не декодировался: %s", exc)
         return value
 
 
@@ -218,8 +223,8 @@ def _attach_pdfs(db: Session, req: Request, pdfs: list[tuple[str, bytes]]) -> in
             pair = analyze_pair(str(saved_paths[0]), str(saved_paths[1]))
             if not pair.outbound_is_first:
                 dep, arr = saved_paths[1], saved_paths[0]
-        except Exception:
-            pass  # не разобрали пару — оставляем в порядке получения
+        except Exception as exc:
+            log.warning("Не разобрали пару билетов, оставляем в порядке получения: %s", exc)
         _replace_file_record(db, req, FileRecord.PDF_DEPARTURE, dep, dep.name)
         _replace_file_record(db, req, FileRecord.PDF_ARRIVAL, arr, arr.name)
     else:
@@ -265,8 +270,8 @@ def poll_and_attach(db: Session, mark_seen: bool = True) -> dict:
             for uid in processed_uids:
                 conn.store(uid.encode(), "+FLAGS", "\\Seen")
             conn.logout()
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("Не удалось пометить письма прочитанными: %s", exc)
 
     return {"ok": True, "matched": matched, "attached_pdfs": attached,
             "unmatched": unmatched,

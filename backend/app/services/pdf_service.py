@@ -13,12 +13,15 @@
 - ФИО пассажира — в правой колонке на уровне блока «Отправление»;
 - жирный текст в этих PDF извлекается с удвоенными буквами («ММоосскквваа») — расклеиваем.
 """
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
 
 import pdfplumber
 from fastapi import HTTPException, status
+
+log = logging.getLogger("portal.pdf")
 
 DATE_RE = re.compile(r"^\d{2}\.\d{2}\.\d{4}$")
 UPPER_NAME_RE = re.compile(r"^[А-ЯЁ][А-ЯЁ\-]{1,}$")
@@ -83,7 +86,8 @@ def parse_ticket(path: str) -> TicketInfo:
     try:
         with pdfplumber.open(path) as pdf:
             words = pdf.pages[0].extract_words()
-    except Exception:
+    except Exception as exc:
+        log.warning("PDF не открылся (%s): %s", path, exc)
         raise TicketParseError("Не удалось открыть PDF — файл повреждён или это не PDF.")
 
     dep_marker = next((w for w in words if w["text"].startswith("Отправление")), None)

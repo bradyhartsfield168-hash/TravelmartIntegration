@@ -14,7 +14,11 @@
 Роль новичкам — «Сотрудник»; роли участников согласования назначаются как раньше
 (вручную), чтобы никто из домена случайно не получил лишних прав.
 """
+import logging
+
 from app.core.config import settings
+
+log = logging.getLogger("portal.ad")
 
 
 def ad_authenticate(email: str, password: str) -> dict | None:
@@ -49,7 +53,8 @@ def ad_authenticate(email: str, password: str) -> dict | None:
                                         receive_timeout=settings.AD_TIMEOUT)
                 if not conn.bind():
                     continue  # пароль не подошёл под этот вариант логина
-            except Exception:
+            except Exception as exc:
+                log.debug("AD: подключение вариантом логина не удалось: %s", exc)
                 continue
             # Пароль подтверждён. Попробуем узнать ФИО (не критично, если не выйдет).
             full_name = ""
@@ -60,12 +65,13 @@ def ad_authenticate(email: str, password: str) -> dict | None:
                             attributes=["displayName", "mail"])
                 if conn.entries:
                     full_name = str(conn.entries[0].displayName or "")
-            except Exception:
-                pass
+            except Exception as exc:
+                log.debug("AD: не удалось прочитать displayName: %s", exc)
             conn.unbind()
             return {"email": email, "full_name": full_name or local_part}
-    except Exception:
-        return None  # сервер AD недоступен — вход через AD просто не сработает
+    except Exception as exc:
+        log.warning("AD недоступен (%s): %s", settings.AD_SERVER, exc)
+        return None  # вход через AD просто не сработает, локальный пароль продолжает работать
     return None
 
 
@@ -99,5 +105,6 @@ def ad_lookup_email(full_name: str) -> str | None:
         email = str(conn.entries[0].mail or "") or None if conn.entries else None
         conn.unbind()
         return email
-    except Exception:
+    except Exception as exc:
+        log.warning("AD: поиск почты по ФИО не удался: %s", exc)
         return None

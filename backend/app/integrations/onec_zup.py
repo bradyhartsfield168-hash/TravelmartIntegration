@@ -13,10 +13,13 @@
 """
 import base64
 import json
+import logging
 import urllib.error
 import urllib.request
 
 from app.core.config import settings
+
+log = logging.getLogger("portal.onec")
 
 
 # Как организации называются в 1С (поиск там идёт по подстроке наименования):
@@ -110,5 +113,6 @@ def create_trip_in_1c(req, employee=None) -> dict:
         return {"ok": False, "error": detail,
                 "status": f"Ошибка 1С при создании командировки (HTTP {exc.code}): {detail}"}
     except Exception as exc:  # сеть, таймаут, неверный ответ
+        log.warning("1С: сбой создания командировки: %s", exc)
         return {"ok": False, "error": str(exc),
                 "status": f"Нет связи с 1С: {exc.__class__.__name__}"}
