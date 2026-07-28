@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     # заявка проходит дальше, а в журнал пишется, что 1С не подключена.
     ONEC_ENABLED: bool = False
     ONEC_BASE_URL: str = "http://wins2019_1/zup-test"   # адрес публикации базы
-    ONEC_TRIPS_PATH: str = "/hs/trips"                    # корневой URL нашего HTTP-сервиса
+    ONEC_TRIPS_PATH: str = "/hs/trips/create"             # адрес метода (без /create будет 404)
     ONEC_USER: str = "МихайловВ"                          # логин 1С (Basic-авторизация)
     ONEC_PASSWORD: str = ""                               # пароль 1С — только в .env
     ONEC_TIMEOUT: int = 20
