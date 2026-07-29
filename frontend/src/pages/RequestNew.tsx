@@ -8,7 +8,6 @@ import {
 import { useNavigate } from 'react-router-dom'
 import dayjs, { type Dayjs } from 'dayjs'
 import { api, errorText, type LimitResult, type LimitLine } from '../api'
-import { SceneOfficeWide } from '../scenes'
 
 interface FormValues {
   external_id?: string
@@ -144,10 +143,6 @@ export default function RequestNew() {
 
   return (
     <>
-    <div className="scene-bg" aria-hidden>
-      <SceneOfficeWide />
-    </div>
-    <div className="scene-fg">
     {/* форма шире и по центру — равные отступы от рам окна (переплёты симметричны центру сцены) */}
     <Card title="Новая заявка на командировку" style={{ maxWidth: 1180, margin: '0 auto' }}>
       <Alert type="info" showIcon style={{ marginBottom: 16 }}
@@ -276,7 +271,6 @@ export default function RequestNew() {
         <Button style={{ marginLeft: 8 }} onClick={() => navigate('/')}>Отмена</Button>
       </Form>
     </Card>
-    </div>
 
     {/* Окно-подсказка: сотрудник вернулся из TravelMart */}
     <Modal
