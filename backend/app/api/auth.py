@@ -36,7 +36,15 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
     from app.core.config import settings
 
     if settings.AD_LOGIN_ENABLED:
-        from app.services.ad_login import ad_get_or_create, ad_password_login
+        from app.services.ad_login import AdUnavailable, TooManyAttempts, ad_get_or_create, ad_password_login
+
+        # Выключатель включён «в пустоту»: без сервисной учётки локальные пароли уже
+        # не действуют (мы ниже), а доменные ещё не могут заработать — портал ответил
+        # бы всем «неверный логин или пароль». Честный отказ вместо этого.
+        if not settings.LDAP_BIND_USER or not settings.LDAP_BIND_PASSWORD:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                                "Вход через домен включён, но не настроен: обратитесь к администратору.")
+
         login_name = data.email  # можно вводить и доменный логин, и рабочую почту
         # ad_password_login сам находит настоящий логин по введённому значению
         # (почта в форме может не совпадать с логином в каталоге), проверяет
@@ -44,10 +52,17 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
         # отказ, чтобы не подсказывать, какие учётные записи вообще существуют.
         try:
             ad = ad_password_login(login_name, data.password)
-        except Exception:  # noqa: BLE001 — сбой каталога не должен выглядеть как 500
+        except TooManyAttempts:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                                "Слишком много неудачных попыток, подождите несколько минут")
+        except AdUnavailable:
+            log.warning("AD: каталог недоступен при входе по паролю (%s)", login_name)
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                                "Каталог домена сейчас недоступен, попробуйте позже или обратитесь в IT.")
+        except Exception:  # noqa: BLE001 — неожиданный сбой не должен выглядеть как 500
             log.exception("AD: сбой при входе по паролю")
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                                "Каталог домена сейчас недоступен. Попробуйте позже.")
+                                "Каталог домена сейчас недоступен, попробуйте позже или обратитесь в IT.")
         if ad is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверный логин или пароль")
         user = ad_get_or_create(db, ad)
@@ -74,7 +89,7 @@ def sso_login(request: Request, db: Session = Depends(get_db)):
     Заголовкам верим только при совпадении общего секрета.
     """
     from mfo_sso import SsoError, normalize_remote_user, verify_gateway_secret
-    from app.services.ad_login import ad_get_or_create, lookup_ad_user, sso_config
+    from app.services.ad_login import AdUnavailable, ad_get_or_create, lookup_ad_user, sso_config
 
     try:
         verify_gateway_secret(request.headers.get("X-Auth-Gateway", ""), config=sso_config())
@@ -88,10 +103,14 @@ def sso_login(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Шлюз не передал пользователя")
     try:
         ad = lookup_ad_user(username)
-    except Exception:  # noqa: BLE001 — сбой каталога не должен выглядеть как 500
+    except AdUnavailable:
+        log.warning("AD: каталог недоступен при едином входе (%s)", username)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Каталог домена сейчас недоступен, попробуйте позже или обратитесь в IT.")
+    except Exception:  # noqa: BLE001 — неожиданный сбой не должен выглядеть как 500
         log.exception("AD: сбой при едином входе")
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "Каталог домена сейчас недоступен. Попробуйте позже.")
+                            "Каталог домена сейчас недоступен, попробуйте позже или обратитесь в IT.")
     if ad is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "Учётная запись не найдена в каталоге домена. Обратитесь в IT.")

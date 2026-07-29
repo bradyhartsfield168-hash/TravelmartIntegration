@@ -11,11 +11,16 @@ python-multipart==0.0.20
 pdfplumber==0.11.10
 openpyxl==3.1.5
 # Вход через Active Directory — внутренняя библиотека контура MFO.
-# На сервере ставится по deploy-token (GitLab → Settings → Repository → Deploy tokens,
-# право read_repository). ТОКЕН В ЭТОТ ФАЙЛ НЕ ВПИСЫВАТЬ — передавать при установке:
-#   pip install "mfo-sso @ git+https://<user>:<token>@git.mfo.local/mfo/company-projects/mfo-sso.git@v1.0.0"
+# Ставится НАПРЯМУЮ из внутреннего репозитория (не из публичного PyPI!) — имени
+# "mfo-sso" в публичном каталоге пакетов нет, и если ставить его просто по имени,
+# pip уйдёт в открытый интернет за пакетом с таким названием: любой посторонний
+# может зарегистрировать там пакет "mfo-sso", и его код выполнится на сервере портала.
+# ТОКЕН В ЭТОТ ФАЙЛ НЕ ВПИСЫВАТЬ — deploy-token (GitLab → Settings → Repository →
+# Deploy tokens, право read_repository) передаётся отдельно при установке, например:
+#   pip install -r requirements.txt --config-settings ...  (или через переменную окружения
+#   в URL: git+https://<user>:<token>@git.mfo.local/...) — не хранить токен в git.
 # Локально сейчас установлена из склонированной копии (.sso-ref).
-mfo-sso==1.0.0
+mfo-sso @ git+https://git.mfo.local/mfo/company-projects/mfo-sso.git@v1.0.0
 ldap3==2.9.1
 # Нужен TestClient в test_ad_login.py (starlette.testclient требует httpx)
 httpx==0.28.1

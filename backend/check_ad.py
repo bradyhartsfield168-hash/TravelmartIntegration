@@ -23,7 +23,9 @@ def main() -> int:
     raw_login, password = sys.argv[1], sys.argv[2]
 
     from app.models.db import SessionLocal
-    from app.services.ad_login import check_password, find_login, lookup_ad_user, portal_role_for, sso_config
+    from app.services.ad_login import (
+        AdUnavailable, check_password, find_login_with_dn, lookup_ad_user, portal_role_for, sso_config,
+    )
 
     cfg = sso_config()
     print(f"Каталог: {cfg.ldap_url}, база: {cfg.ldap_base_dn}")
@@ -31,18 +33,40 @@ def main() -> int:
         print("НЕ НАСТРОЕНО: заполните LDAP_URL, LDAP_BIND_USER, LDAP_BIND_PASSWORD в backend/.env")
         return 1
 
-    username = find_login(raw_login)
-    if not username:
+    print("Карта ролей (группа AD → роль портала), из MFO_SSO_ROLE_MAP:")
+    if cfg.role_map:
+        for role_name, groups in cfg.role_map:
+            print(f"  {role_name}: {', '.join(sorted(groups)) or '(пусто)'}")
+    else:
+        print("  (пусто — все вошедшие получат роль по умолчанию «Сотрудник»/из справочника 1С)")
+
+    try:
+        found = find_login_with_dn(raw_login)
+    except AdUnavailable as exc:
+        print(f"КАТАЛОГ НЕДОСТУПЕН (сеть/сервер): {exc}")
+        return 1
+    if not found:
         print(f"Логин по значению «{raw_login}» в каталоге не найден (искали по mail/userPrincipalName/sAMAccountName)")
         return 1
+    username, dn = found
     print(f"Найден логин в каталоге: {username}")
+    print(f"distinguishedName: {dn or 'НЕ ПОЛУЧЕН — пароль проверится по логин@суффикс (запасной путь)'}")
 
-    if not check_password(username, password):
-        print("Пароль НЕ подошёл (или каталог недоступен) — смотрите журнал portal.ad")
+    try:
+        ok = check_password(username, password, dn=dn)
+    except AdUnavailable as exc:
+        print(f"КАТАЛОГ НЕДОСТУПЕН (сеть/сервер) при проверке пароля: {exc}")
+        return 1
+    if not ok:
+        print("Пароль НЕ подошёл — смотрите журнал portal.ad")
         return 1
     print("Пароль принят доменом.")
 
-    ad = lookup_ad_user(username)
+    try:
+        ad = lookup_ad_user(username)
+    except AdUnavailable as exc:
+        print(f"КАТАЛОГ НЕДОСТУПЕН (сеть/сервер) при чтении данных: {exc}")
+        return 1
     if ad is None:
         print("Учётная запись не найдена в каталоге сервисной учёткой — проверьте LDAP_BIND_USER")
         return 1
@@ -50,6 +74,8 @@ def main() -> int:
     db = SessionLocal()
     try:
         role = portal_role_for(ad, db)
+        from app.services.employees import find_employee
+        emp = find_employee(db, ad.full_name)
     finally:
         db.close()
 
@@ -57,6 +83,12 @@ def main() -> int:
     print(f"Почта:  {ad.email or 'НЕ УКАЗАНА — заявки создавать не сможет'}")
     print(f"Группы: {', '.join(sorted(ad.groups)) or 'нет'}")
     print(f"Роль в портале: {role}")
+    if emp is not None:
+        print(f"Справочник 1С:  НАЙДЕН — отдел «{emp.department or '—'}», организация {emp.organization}")
+    else:
+        print("Справочник 1С:  НЕ НАЙДЕН по этому ФИО — если в домене короткая форма имени "
+              "(без отчества), а в справочнике полная, отдел/руководитель не определятся. "
+              "См. КРИТИЧЕСКОЕ 1 в CLAUDE.md.")
     return 0
 
 

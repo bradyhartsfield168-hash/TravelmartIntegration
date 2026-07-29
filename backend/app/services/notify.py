@@ -275,6 +275,12 @@ def plan_email(db: Session, request_id: int | None, to_email: str, subject: str,
                body: str, html: str | None = None,
                attachments: list[tuple[str, bytes]] | None = None) -> None:
     """Записывает письмо в журнал и, если почта включена, сразу отправляет."""
+    if "@" not in (to_email or ""):
+        # Получатель без «собаки» — это доменный логин, подставленный вместо почты
+        # (у человека в AD нет адреса, см. email_key в ad_login.py). Слать некуда.
+        log.warning("Письмо «%s» не отправлено: получатель %r — не почта (нет @)", subject, to_email)
+        return
+
     # Тестовый режим: все письма перенаправляются на один адрес (см. config)
     journal_to = to_email
     if settings.NOTIFY_TEST_REDIRECT:

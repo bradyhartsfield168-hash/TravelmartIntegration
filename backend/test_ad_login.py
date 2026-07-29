@@ -31,20 +31,34 @@ from app.main import app
 
 client = TestClient(app)
 
+import app.services.ad_login as ad_login_mod  # нужен пораньше — тест 1 тоже подменяет функции
+
 # 1. AD_LOGIN_ENABLED=true: верный ЛОКАЛЬНЫЙ пароль не должен пускать.
+# Сервисную учётку задаём фиктивную (непустую), а сам поиск в домене подменяем —
+# иначе сработает новая проверка "Важное 6" (AD включён, но не настроен -> 503) или
+# тест попытается стучаться в реальный домен, которого здесь нет.
 db2 = SessionLocal()
 local_user = User(full_name="Локальный Тест AD", email="ad.local.test@medfarmu.ru",
                    role=Role.EMPLOYEE, password_hash=hash_password("localpass1"))
 db2.add(local_user)
 db2.commit()
 _orig_ad_enabled = settings.AD_LOGIN_ENABLED
+_orig_bind_user1 = settings.LDAP_BIND_USER
+_orig_bind_pass1 = settings.LDAP_BIND_PASSWORD
+_orig_ad_pwd_login1 = ad_login_mod.ad_password_login
 settings.AD_LOGIN_ENABLED = True
+settings.LDAP_BIND_USER = "svc.test"
+settings.LDAP_BIND_PASSWORD = "svc.pass"
+ad_login_mod.ad_password_login = lambda *a, **kw: None  # каталог "настроен", но никого не находит
 try:
     resp = client.post("/api/auth/login", json={"email": local_user.email, "password": "localpass1"})
     check("верный локальный пароль НЕ пускает при включённом AD",
           resp.status_code == 401, resp.status_code)
 finally:
     settings.AD_LOGIN_ENABLED = _orig_ad_enabled
+    settings.LDAP_BIND_USER = _orig_bind_user1
+    settings.LDAP_BIND_PASSWORD = _orig_bind_pass1
+    ad_login_mod.ad_password_login = _orig_ad_pwd_login1
     db2.delete(local_user)
     db2.commit()
     db2.close()
@@ -182,6 +196,15 @@ try:
     parsed = sso_config()
     check("строка вместо списка групп → список из одной группы",
           parsed.role_map == (("hr", frozenset({"Отдел кадров"})),))
+
+    # ВАЖНОЕ 5: опечатка в названии роли ("Director" вместо "director") не должна
+    # молча превращаться в непонятную роль — её нужно пропустить, а не принять.
+    settings.MFO_SSO_ROLE_MAP = '{"Director": ["Директора"], "hr": ["Отдел кадров"]}'
+    parsed_typo = sso_config()
+    check("неизвестная роль с опечаткой (Director) отброшена",
+          not any(r == "Director" for r, _ in parsed_typo.role_map), parsed_typo.role_map)
+    check("верная роль (hr) рядом с опечаткой не пострадала",
+          any(r == "hr" for r, _ in parsed_typo.role_map), parsed_typo.role_map)
 finally:
     settings.MFO_SSO_ROLE_MAP = _orig_role_map
 
@@ -210,6 +233,36 @@ u2.role = Role.ADMIN
 db.flush()
 u3 = ad_get_or_create(db, probe)
 check("выданная вручную роль администратора сохраняется", u3.role == Role.ADMIN)
+
+print("=== КРИТИЧЕСКОЕ 1: ФИО из домена не затирает вслепую связку со справочником 1С ===")
+# "Виноградов Алексей Евгеньевич" уже проверен выше (см. "руководитель из справочника
+# 1С") как реально существующий в справочнике 1С, полной формой ФИО. Короткая форма
+# "Виноградов Алексей" (без отчества) в справочнике не встречается.
+from app.services.employees import find_employee
+assert find_employee(db, "Виноградов Алексей Евгеньевич") is not None, \
+    "тест полагается на то, что полное ФИО есть в справочнике 1С (проверено выше)"
+assert find_employee(db, "Виноградов Алексей") is None, \
+    "тест полагается на то, что короткой формы ФИО в справочнике 1С нет"
+
+short_form_user = User(full_name="Виноградов Алексей", email="vinogradov.short@medfarmu.ru",
+                       role=Role.EMPLOYEE, password_hash="x")
+db.add(short_form_user)
+db.flush()
+ad_full_form = AdUser(username="vinogradov.short", full_name="Виноградов Алексей Евгеньевич",
+                      email="vinogradov.short@medfarmu.ru", role=None, groups=frozenset())
+updated_to_full = ad_get_or_create(db, ad_full_form)
+check("ФИО из каталога есть в справочнике 1С -> записывается",
+      updated_to_full.full_name == "Виноградов Алексей Евгеньевич", updated_to_full.full_name)
+
+full_form_user = User(full_name="Виноградов Алексей Евгеньевич", email="vinogradov.full@medfarmu.ru",
+                      role=Role.EMPLOYEE, password_hash="x")
+db.add(full_form_user)
+db.flush()
+ad_short_form = AdUser(username="vinogradov.full", full_name="Виноградов Алексей",
+                       email="vinogradov.full@medfarmu.ru", role=None, groups=frozenset())
+kept_full = ad_get_or_create(db, ad_short_form)
+check("ФИО из каталога в справочнике НЕТ, а прежнее ЕСТЬ -> прежнее сохраняется",
+      kept_full.full_name == "Виноградов Алексей Евгеньевич", kept_full.full_name)
 
 print("=== Правка 2: пустая карта ролей не понижает существующего согласующего ===")
 existing_dir = User(full_name="Директор Существующий", email="director.existing@medfarmu.ru",
@@ -410,6 +463,67 @@ finally:
     settings.MFO_SSO_ROLE_MAP = _orig_role_map4
 
 db.rollback()
+
+print("=== Важное 1: каталог недоступен -> честный 503, а не «неверный логин/пароль» ===")
+from app.services.ad_login import AdUnavailable, TooManyAttempts
+
+def _raise_unavailable(login_name, password):
+    raise AdUnavailable("каталог не отвечает (подставлено тестом)")
+
+_orig_ad_pwd_login_unavail = ad_login_mod.ad_password_login
+_orig_bind_user_unavail = settings.LDAP_BIND_USER
+_orig_bind_pass_unavail = settings.LDAP_BIND_PASSWORD
+ad_login_mod.ad_password_login = _raise_unavailable
+settings.AD_LOGIN_ENABLED = True
+settings.LDAP_BIND_USER = "svc.test"
+settings.LDAP_BIND_PASSWORD = "svc.pass"
+try:
+    resp = client.post("/api/auth/login", json={"email": "кто-угодно@medfarmu.ru", "password": "любой"})
+    check("сбой связи с каталогом -> 503 (не 401)", resp.status_code == 503, resp.status_code)
+finally:
+    settings.AD_LOGIN_ENABLED = False
+    settings.LDAP_BIND_USER = _orig_bind_user_unavail
+    settings.LDAP_BIND_PASSWORD = _orig_bind_pass_unavail
+    ad_login_mod.ad_password_login = _orig_ad_pwd_login_unavail
+
+print("=== Важное 6: выключатель включён «в пустоту» (без сервисной учётки) -> 503 ===")
+_orig_bind_user_off = settings.LDAP_BIND_USER
+_orig_bind_pass_off = settings.LDAP_BIND_PASSWORD
+settings.AD_LOGIN_ENABLED = True
+settings.LDAP_BIND_USER = ""
+settings.LDAP_BIND_PASSWORD = ""
+try:
+    resp = client.post("/api/auth/login", json={"email": "кто-угодно@medfarmu.ru", "password": "любой"})
+    check("AD включён, сервисная учётка пуста -> 503 (не 401)", resp.status_code == 503, resp.status_code)
+finally:
+    settings.AD_LOGIN_ENABLED = False
+    settings.LDAP_BIND_USER = _orig_bind_user_off
+    settings.LDAP_BIND_PASSWORD = _orig_bind_pass_off
+
+print("=== Важное 4: лимит неудачных попыток по логину (защита от блокировки в AD) ===")
+# LDAP не настроен -> find_login_with_dn отдаёт None без обращения к сети (безопасно
+# для теста), но лимит считается ДО этого шага — ровно то, что нужно проверить.
+_orig_bind_user_rl = settings.LDAP_BIND_USER
+_orig_bind_pass_rl = settings.LDAP_BIND_PASSWORD
+settings.LDAP_BIND_USER = ""
+settings.LDAP_BIND_PASSWORD = ""
+rl_login = "rate.limit.test.user"
+try:
+    for i in range(5):
+        result = ad_password_login(rl_login, "неверный")
+        check(f"попытка {i + 1}/5 не блокируется лимитом (входа всё равно нет)", result is None)
+    try:
+        ad_password_login(rl_login, "неверный")
+        check("6-я попытка подряд -> TooManyAttempts", False)
+    except TooManyAttempts:
+        check("6-я попытка подряд -> TooManyAttempts", True)
+    other_login_result = ad_password_login("другой.логин.не.задет", "неверный")
+    check("лимит считается ПО ЛОГИНУ — другой логин им не задет", other_login_result is None)
+finally:
+    settings.LDAP_BIND_USER = _orig_bind_user_rl
+    settings.LDAP_BIND_PASSWORD = _orig_bind_pass_rl
+    ad_login_mod._failed_attempts.pop(ad_login_mod.normalize_login(rl_login), None)
+    ad_login_mod._failed_attempts.pop(ad_login_mod.normalize_login("другой.логин.не.задет"), None)
 
 print("=== Без почты нельзя создать заявку ===")
 from fastapi import HTTPException as _HTTPExc

@@ -23,6 +23,53 @@ log = logging.getLogger("portal.ad")
 GROUP_ROLES = (Role.DIRECTOR, Role.HR, Role.OFFICE_MANAGER, Role.ADMIN)
 
 
+class AdUnavailable(Exception):
+    """Каталог AD не отвечает (сеть/сервер) — это НЕ «неверный пароль» и НЕ «не нашли».
+
+    Отдельным типом, чтобы вызывающий код (auth.py) мог честно ответить 503
+    вместо того, чтобы говорить «неверный логин или пароль» при аварии сети."""
+
+
+class TooManyAttempts(Exception):
+    """Слишком много неудачных попыток входа по этому логину подряд (см. _check_rate_limit)."""
+
+
+def _is_connection_error(exc: Exception) -> bool:
+    """Сбой СЕТИ/СЕРВЕРА (каталог недоступен), в отличие от неверного пароля или
+    прочих ошибок bind (например, неверные сервисные креды — это забота IT)."""
+    from ldap3.core.exceptions import LDAPSocketOpenError, LDAPSocketReceiveError, LDAPSocketSendError
+    return isinstance(exc, (LDAPSocketOpenError, LDAPSocketReceiveError, LDAPSocketSendError))
+
+
+# --- Защита от блокировки доменных учёток частыми неверными попытками ---
+# ponytail: счётчик в памяти одного процесса. При нескольких процессах/серверах
+# понадобится общее хранилище (например Redis) — сейчас портал работает одним процессом.
+_RATE_LIMIT_MAX = 5
+_RATE_LIMIT_WINDOW_SEC = 5 * 60
+_failed_attempts: dict[str, list[float]] = {}
+
+
+def _check_rate_limit(raw_login: str) -> None:
+    """Бросает TooManyAttempts, если по этому логину уже было ≥5 неудач за 5 минут.
+    Проверяется ДО обращения к домену — при превышении лимита сеть не трогаем вовсе."""
+    import time
+    key = normalize_login(raw_login)
+    now = time.monotonic()
+    attempts = [t for t in _failed_attempts.get(key, []) if now - t < _RATE_LIMIT_WINDOW_SEC]
+    _failed_attempts[key] = attempts
+    if len(attempts) >= _RATE_LIMIT_MAX:
+        raise TooManyAttempts(key)
+
+
+def _register_failed_attempt(raw_login: str) -> None:
+    import time
+    _failed_attempts.setdefault(normalize_login(raw_login), []).append(time.monotonic())
+
+
+def _reset_rate_limit(raw_login: str) -> None:
+    _failed_attempts.pop(normalize_login(raw_login), None)
+
+
 def sso_config() -> Config:
     """Конфиг библиотеки из наших настроек.
 
@@ -41,6 +88,10 @@ def sso_config() -> Config:
             log.error("MFO_SSO_ROLE_MAP: ожидается объект {\"роль\": [\"группа\", ...]}, получено %r — роли из групп не работают", data)
             data = {}
         for role, groups in data.items():
+            if role not in Role.ALL:
+                log.error("MFO_SSO_ROLE_MAP: неизвестная роль %r — роль пропущена. "
+                          "Допустимые названия ролей портала: %s", role, ", ".join(Role.ALL))
+                continue
             if isinstance(groups, str):
                 groups = [groups]
             if not isinstance(groups, list):
@@ -69,21 +120,33 @@ def normalize_login(value: str) -> str:
     return value.strip().lower()
 
 
-def check_password(username: str, password: str) -> bool:
-    """Проверка доменного пароля: вход в каталог от имени самого человека."""
+def check_password(username: str, password: str, dn: str | None = None) -> bool:
+    """Проверка доменного пароля: вход в каталог от имени самого человека.
+
+    Предпочитаем bind по `distinguishedName` (dn) — он однозначен вне зависимости от
+    того, какой UPN-суффикс реально прописан у учётки (mfo.local / medfarmu.ru / другой).
+    Запасной путь — «логин@LDAP_UPN_SUFFIX» — используется, только если dn не передан
+    (например, LDAP_UPN_SUFFIX задан явно и его хотят проверить, либо поиск логина dn не отдал).
+    """
     username = normalize_login(username)
     cfg = sso_config()
     if not username or not password or not cfg.ldap_configured:
         return False
-    suffix = cfg.upn_suffix
-    upn = f"{username}@{suffix}" if suffix else username
+    if dn:
+        bind_user = dn
+    else:
+        suffix = cfg.upn_suffix
+        bind_user = f"{username}@{suffix}" if suffix else username
     try:
         from ldap3 import Connection, NONE, Server
         server = Server(cfg.ldap_url, get_info=NONE, connect_timeout=5)
-        conn = Connection(server, user=upn, password=password, auto_bind=True, receive_timeout=10)
+        conn = Connection(server, user=bind_user, password=password, auto_bind=True, receive_timeout=10)
         conn.unbind()
         return True
     except Exception as exc:  # noqa: BLE001
+        if _is_connection_error(exc):
+            log.error("AD: каталог недоступен при проверке пароля для %s (%s)", username, exc)
+            raise AdUnavailable(str(exc)) from exc
         log.info("AD: пароль не подошёл для %s (%s)", username, exc)
         return False
 
@@ -97,15 +160,20 @@ def _escape_ldap(value: str) -> str:
     return "".join(_LDAP_ESCAPE.get(ch, ch) for ch in value)
 
 
-def find_login(raw: str) -> str | None:
-    """Настоящий sAMAccountName по тому, что человек ввёл в форму входа.
+def find_login_with_dn(raw: str) -> tuple[str, str | None] | None:
+    """Настоящий sAMAccountName + distinguishedName по тому, что человек ввёл в форму входа.
 
     Учётка в каталоге может называться иначе, чем рабочая почта (`ivanov@medfarmu.ru`
     в форме, а в AD — `ivanov.i`). Если во введённом есть «собака» — считаем, что
     ввели почту, и ищем по атрибутам `mail`/`userPrincipalName`. Иначе — ввели сам
     доменный логин, ищем по `sAMAccountName`. Поиск — сервисной учёткой, как в
-    `lookup_user` библиотеки mfo-sso. Любой сбой (не настроено, каталог недоступен,
-    никого не нашли) — None, без внутренней ошибки сервера наружу.
+    `lookup_user` библиотеки mfo-sso.
+
+    distinguishedName нужен, чтобы проверять пароль bind-ом по DN (работает при
+    ЛЮБОМ UPN-суффиксе учётки, в отличие от «логин@LDAP_UPN_SUFFIX» — см. check_password).
+
+    Сбой соединения с каталогом (сеть/сервер) бросает AdUnavailable — это НЕ то же
+    самое, что «никого не нашли» (обычный случай — None).
     """
     raw = (raw or "").strip()
     if not raw:
@@ -129,6 +197,9 @@ def find_login(raw: str) -> str | None:
         conn = Connection(server, user=cfg.ldap_bind_user, password=cfg.ldap_bind_password,
                            auto_bind=True, receive_timeout=10)
     except Exception as exc:  # noqa: BLE001
+        if _is_connection_error(exc):
+            log.error("AD: каталог недоступен при поиске логина (%s)", exc)
+            raise AdUnavailable(str(exc)) from exc
         log.warning("AD: сервисный вход в каталог не удался при поиске логина (%s)", exc)
         return None
     try:
@@ -143,12 +214,43 @@ def find_login(raw: str) -> str | None:
                         raw, len(conn.entries))
             return None
         entry = conn.entries[0]
-        return str(entry.sAMAccountName) if getattr(entry, "sAMAccountName", None) else None
+        sam = str(entry.sAMAccountName) if getattr(entry, "sAMAccountName", None) else None
+        if not sam:
+            return None
+        dn = getattr(entry, "entry_dn", None) or None
+        return sam, dn
     except Exception as exc:  # noqa: BLE001
+        if _is_connection_error(exc):
+            log.error("AD: каталог недоступен при поиске логина (%s)", exc)
+            raise AdUnavailable(str(exc)) from exc
         log.warning("AD: поиск логина по каталогу не удался (%s)", exc)
         return None
     finally:
         conn.unbind()
+
+
+def find_login(raw: str) -> str | None:
+    """Только sAMAccountName (без dn) — для мест, где DN не нужен (check_ad.py и тесты)."""
+    result = find_login_with_dn(raw)
+    return result[0] if result else None
+
+
+def _require_ldap_reachable(cfg: Config) -> None:
+    """Пробное подключение сервисной учёткой — только чтобы отличить «каталог
+    недоступен» от «пользователь не найден». Нужно отдельно от lookup_user:
+    библиотека mfo-sso сама ловит сбой сервисного bind-а внутри себя и просто
+    возвращает None — снаружи разницы не увидеть, если не проверить связь сами."""
+    from ldap3 import Connection, NONE, Server
+    try:
+        server = Server(cfg.ldap_url, get_info=NONE, connect_timeout=5)
+        conn = Connection(server, user=cfg.ldap_bind_user, password=cfg.ldap_bind_password,
+                           auto_bind=True, receive_timeout=10)
+        conn.unbind()
+    except Exception as exc:  # noqa: BLE001
+        if _is_connection_error(exc):
+            log.error("AD: каталог недоступен (пробное подключение сервисной учёткой): %s", exc)
+            raise AdUnavailable(str(exc)) from exc
+        # иначе — неверные сервисные креды и т.п., это не «каталог недоступен»
 
 
 def lookup_ad_user(username: str) -> AdUser | None:
@@ -156,11 +258,18 @@ def lookup_ad_user(username: str) -> AdUser | None:
 
     Сбой каталога библиотека ловит только на этапе входа сервисной учёткой — сам
     поиск (conn.search) может бросить исключение при обрыве связи. Подстраховано
-    здесь, чтобы наружу уходил честный отказ, а не «внутренняя ошибка сервера».
+    здесь, чтобы наружу уходил честный отказ (AdUnavailable), а не молчаливое
+    «не нашли» и не «внутренняя ошибка сервера».
     """
+    cfg = sso_config()
+    if cfg.ldap_configured:
+        _require_ldap_reachable(cfg)
     try:
-        return lookup_user(normalize_login(username), config=sso_config())
+        return lookup_user(normalize_login(username), config=cfg)
     except Exception as exc:  # noqa: BLE001
+        if _is_connection_error(exc):
+            log.error("AD: каталог недоступен при поиске %s (%s)", username, exc)
+            raise AdUnavailable(str(exc)) from exc
         log.warning("AD: каталог недоступен при поиске %s (%s)", username, exc)
         return None
 
@@ -168,17 +277,26 @@ def lookup_ad_user(username: str) -> AdUser | None:
 def ad_password_login(raw_login: str, password: str) -> AdUser | None:
     """Полный путь входа по паролю: введённое значение → логин → пароль → данные.
 
-    Сначала находим настоящий sAMAccountName (форма принимает и почту, и логин —
-    они не обязаны совпадать), только потом проверяем пароль по нему. Любая
-    неудача (логин не нашли / пароль неверный / каталог недоступен) — None:
-    наружу должен уходить один и тот же честный отказ, не подсказывающий,
-    какие учётные записи вообще существуют.
+    Сначала находим настоящий sAMAccountName и distinguishedName (форма принимает
+    и почту, и логин — они не обязаны совпадать), только потом проверяем пароль
+    (bind-ом по DN — работает при любом UPN-суффиксе). Любая неудача (логин не
+    нашли / пароль неверный) — None: наружу должен уходить один и тот же честный
+    отказ, не подсказывающий, какие учётные записи вообще существуют. Сбой связи
+    с каталогом — отдельно, исключением AdUnavailable (см. вызывающий код в auth.py).
+
+    Лимит попыток (защита доменных учёток от блокировки) проверяется ДО обращения
+    к домену — при превышении домен вообще не трогаем.
     """
-    login = find_login(raw_login)
-    if not login:
+    _check_rate_limit(raw_login)
+    found = find_login_with_dn(raw_login)
+    if not found:
+        _register_failed_attempt(raw_login)
         return None
-    if not check_password(login, password):
+    login, dn = found
+    if not check_password(login, password, dn=dn):
+        _register_failed_attempt(raw_login)
         return None
+    _reset_rate_limit(raw_login)
     return lookup_ad_user(login)
 
 
@@ -269,8 +387,24 @@ def ad_get_or_create(db, ad: AdUser):
             if user is None:
                 raise
     else:
-        if ad.full_name:
-            user.full_name = ad.full_name
+        if ad.full_name and ad.full_name != user.full_name:
+            from app.services.employees import find_employee
+            if find_employee(db, ad.full_name) is not None:
+                # ФИО из каталога есть в справочнике 1С — берём его (свежее и проверенное).
+                user.full_name = ad.full_name
+            elif user.full_name and find_employee(db, user.full_name) is not None:
+                # В домене часто короткая форма ФИО (без отчества) — от справочника
+                # 1С зависят отдел, руководитель и письма согласования. Если каталог
+                # даёт форму, которой в справочнике нет, а прежняя форма в справочнике
+                # ЕСТЬ — оставляем прежнюю, чтобы не потерять связку со справочником.
+                log.warning(
+                    "AD: ФИО из каталога %r не найдено в справочнике 1С, оставляю прежнее "
+                    "ФИО учётной записи %r (оно в справочнике есть)",
+                    ad.full_name, user.full_name,
+                )
+            else:
+                # Ни то, ни другое ФИО не в справочнике — лучше свежие данные, чем никакие.
+                user.full_name = ad.full_name
         if user.role != Role.ADMIN:
             roles_in_map = {r for r, _ in cfg.role_map}
             if user.role in roles_in_map:
