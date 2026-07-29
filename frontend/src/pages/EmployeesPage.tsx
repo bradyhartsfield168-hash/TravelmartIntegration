@@ -81,7 +81,7 @@ export default function EmployeesPage() {
                 </Typography.Text>
               )}
             </Space>
-            <Table<EmployeeRow> rowKey="id" size="small" loading={loading}
+            <Table<EmployeeRow> rowKey="id" size="small" loading={loading} scroll={{ x: 'max-content' }}
               dataSource={filtered} columns={columns} pagination={{ pageSize: 50 }} />
           </Space>
         </Card>

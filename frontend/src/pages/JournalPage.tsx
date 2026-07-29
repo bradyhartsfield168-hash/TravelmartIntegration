@@ -76,9 +76,11 @@ export default function JournalPage() {
             <Tabs items={[
               { key: 'audit', label: `Действия (${totals.audit})`, children: (
                 <Table<AuditRow> rowKey="id" size="small" loading={loading} dataSource={audit}
+                  scroll={{ x: 'max-content' }}
                   columns={auditColumns} pagination={{ pageSize: 50 }} />) },
               { key: 'mails', label: `Письма (${totals.mails})`, children: (
                 <Table<MailRow> rowKey="id" size="small" loading={loading} dataSource={mails}
+                  scroll={{ x: 'max-content' }}
                   columns={mailColumns} pagination={{ pageSize: 50 }} />) },
             ]} />
           </Card>

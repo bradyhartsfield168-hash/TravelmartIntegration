@@ -56,7 +56,9 @@ export default function RequestsList() {
   ]
 
   const renderTable = (data: RequestItem[]) => (
+    // scroll x: на узком экране таблица прокручивается внутри себя, а не распирает страницу
     <Table<RequestItem> rowKey="id" size="small" loading={loading} dataSource={data} columns={columns}
+      scroll={{ x: 'max-content' }}
       onRow={(r) => ({ onClick: () => navigate(`/requests/${r.id}`), style: { cursor: 'pointer' } })} />
   )
 

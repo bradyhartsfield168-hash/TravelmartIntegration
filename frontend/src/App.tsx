@@ -1,6 +1,12 @@
 // Рамка приложения: узкая шапка, боковое меню, страницы, защита «только для вошедших».
+//
+// Мобильные устройства: сделан МИНИМУМ — интерфейс не разваливается на узком экране
+// (меню прячется в кнопку, страница не едет вбок, таблицы прокручиваются внутри себя).
+// Полноценная мобильная версия — отдельная работа, решение владельца 2026-07-29.
+import { useState } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { Button, Layout, Menu, Space, Tag, Typography } from 'antd'
+import { Button, Drawer, Grid, Layout, Menu, Space, Tag, Typography } from 'antd'
+import { MenuOutlined } from '@ant-design/icons'
 import LoginPage from './pages/LoginPage'
 import RequestsList from './pages/RequestsList'
 import RequestNew from './pages/RequestNew'
@@ -13,6 +19,9 @@ import type { User } from './api'
 function Shell() {
   const navigate = useNavigate()
   const location = useLocation()
+  const [menuOpen, setMenuOpen] = useState(false)
+  // md = 768 точек: ниже этого меню уезжает в выдвижную панель по кнопке
+  const wide = Grid.useBreakpoint().md
   const token = localStorage.getItem('token')
   const user: User | null = JSON.parse(localStorage.getItem('user') ?? 'null')
 
@@ -27,35 +36,51 @@ function Shell() {
   // Подсветка пункта меню: карточка заявки и создание относятся к разделу «Заявки»
   const selected = location.pathname.startsWith('/requests') ? '/' : location.pathname
 
+  const menu = (
+    <Menu mode="inline" selectedKeys={[selected]} style={{ borderInlineEnd: 'none', paddingTop: 8 }}
+          items={menuItemsFor(user?.role).map((m) => ({ key: m.key, label: m.label }))}
+          onClick={({ key }) => { navigate(key); setMenuOpen(false) }} />
+  )
+
   return (
     <Layout style={{ minHeight: '100vh' }}>
       <Layout.Header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                              borderBottom: '1px solid #e4eaf4', position: 'sticky', top: 0, zIndex: 100 }}>
-        <Space size={10} style={{ cursor: 'pointer' }} onClick={() => navigate('/')}>
+                              gap: 8, borderBottom: '1px solid #e4eaf4', position: 'sticky', top: 0,
+                              zIndex: 100, paddingInline: wide ? 20 : 12 }}>
+        <Space size={10} style={{ cursor: 'pointer', minWidth: 0 }} onClick={() => navigate('/')}>
           <div className="brand-badge"><span>✈</span></div>
-          <Typography.Text strong style={{ fontSize: 15 }}>Командировки</Typography.Text>
+          {wide && <Typography.Text strong style={{ fontSize: 15 }}>Командировки</Typography.Text>}
         </Space>
-        <Space size={10}>
+        <Space size={8} style={{ minWidth: 0 }}>
           {user && (
             <>
-              <Typography.Text strong>{user.full_name}</Typography.Text>
+              {/* На узком экране имя прячем — иначе шапка не помещается */}
+              {wide && <Typography.Text strong>{user.full_name}</Typography.Text>}
               <Tag color="blue" style={{ marginInlineEnd: 0 }}>{user.role_title}</Tag>
             </>
           )}
           <Button size="small" onClick={logout}>Выйти</Button>
+          {!wide && <Button size="small" icon={<MenuOutlined />} onClick={() => setMenuOpen(true)}
+                            aria-label="Открыть меню" />}
         </Space>
       </Layout.Header>
       <Layout>
-        {/* Меню остаётся на месте при прокрутке страницы: липнет под шапкой (56px)
-            и прокручивается само, если пунктов станет больше высоты экрана. */}
-        <Layout.Sider width={220} theme="light"
-          style={{ borderRight: '1px solid #e4eaf4', position: 'sticky', top: 56,
-                   height: 'calc(100vh - 56px)', overflowY: 'auto' }}>
-          <Menu mode="inline" selectedKeys={[selected]} style={{ borderInlineEnd: 'none', paddingTop: 8 }}
-                items={menuItemsFor(user?.role).map((m) => ({ key: m.key, label: m.label }))}
-                onClick={({ key }) => navigate(key)} />
-        </Layout.Sider>
-        <Layout.Content style={{ padding: 20, maxWidth: 1440, width: '100%' }}>
+        {/* Широкий экран: меню липнет под шапкой (56px) и прокручивается само,
+            если пунктов станет больше высоты экрана.
+            Узкий экран: меню уезжает в выдвижную панель по кнопке в шапке. */}
+        {wide && (
+          <Layout.Sider width={220} theme="light"
+            style={{ borderRight: '1px solid #e4eaf4', position: 'sticky', top: 56,
+                     height: 'calc(100vh - 56px)', overflowY: 'auto' }}>
+            {menu}
+          </Layout.Sider>
+        )}
+        <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} placement="left"
+                width={240} styles={{ body: { padding: 0 } }} title="Меню">
+          {menu}
+        </Drawer>
+        {/* minWidth: 0 обязателен: без него широкая таблица распирает страницу вбок */}
+        <Layout.Content style={{ padding: wide ? 20 : 12, maxWidth: 1440, width: '100%', minWidth: 0 }}>
           <Outlet />
         </Layout.Content>
       </Layout>
