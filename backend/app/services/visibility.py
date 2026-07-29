@@ -1,7 +1,7 @@
 """Видимость заявок по роли (модуль 2). Единая точка правил охвата и вкладок.
 
 Охват (что роли РАЗРЕШЕНО видеть):
-  - HR, офис-менеджер — все заявки;
+  - HR, офис-менеджер, администратор — все заявки;
   - директор — заявки на его этапе (director_review) + свои;
   - руководитель отдела — заявки своего отдела + свои;
   - сотрудник — только свои (где он командируемый, по совпадению почты).
@@ -46,7 +46,9 @@ def in_queue(user: User, req: Request, viewer_dept: str | None, req_dept: str | 
 
 def can_view(user: User, req: Request, viewer_dept: str | None, req_dept: str | None) -> bool:
     """Разрешено ли вошедшему видеть заявку (охват — защита)."""
-    if user.role in (Role.HR, Role.OFFICE_MANAGER):
+    # Администратор портала видит всё как HR, но в согласовании не участвует
+    # (в STAGE_ROLES его нет, кнопок этапов не получает).
+    if user.role in (Role.HR, Role.OFFICE_MANAGER, Role.ADMIN):
         return True
     if user.role == Role.DIRECTOR:
         return req.stage == Stage.DIRECTOR_REVIEW or is_traveler(user, req)

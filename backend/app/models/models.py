@@ -16,8 +16,9 @@ class Role:
     OFFICE_MANAGER = "office_manager"  # Офис-менеджер
     HR = "hr"                          # HR-отдел (в цепочке не участвует, но получает уведомления)
     EMPLOYEE = "employee"              # Обычный сотрудник
+    ADMIN = "admin"                    # Администратор портала (журнал по системе; позже — группа AD)
 
-    ALL = [DEPT_HEAD, DIRECTOR, OFFICE_MANAGER, HR, EMPLOYEE]
+    ALL = [DEPT_HEAD, DIRECTOR, OFFICE_MANAGER, HR, EMPLOYEE, ADMIN]
 
     TITLES = {
         DEPT_HEAD: "Руководитель отдела",
@@ -25,6 +26,7 @@ class Role:
         OFFICE_MANAGER: "Офис-менеджер",
         HR: "HR-отдел",
         EMPLOYEE: "Сотрудник",
+        ADMIN: "Администратор",
     }
 
 
