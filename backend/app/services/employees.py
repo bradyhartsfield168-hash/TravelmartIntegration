@@ -111,6 +111,29 @@ def find_employee(db: Session, full_name: str, organization: str | None = None) 
     return matches[0]
 
 
+def resolve_canonical_name(db: Session, full_name: str) -> str | None:
+    """Каноническое (полное) ФИО из справочника 1С по ФИО из каталога AD.
+
+    Каталог AD часто отдаёт короткую форму («Фамилия Имя», без отчества) — учётка
+    заводится с ней при первом входе, а отдел/руководитель/лимиты и роль
+    «руководитель отдела» определяются по СПРАВОЧНИКУ, где ФИО обычно полное.
+    Поэтому: сначала ищем точное совпадение; если не нашли — совпадение «короткая
+    форма — начало полного ФИО», и только если так нашёлся РОВНО ОДИН человек
+    (иначе рискуем перепутать однофамильцев с разными отчествами). Если совпадений
+    0 или больше 1 — каноническое ФИО считается ненайденным (возвращаем None).
+    """
+    name = normalize_name(full_name)
+    if not name:
+        return None
+    employees = db.scalars(select(Employee).where(Employee.is_active == True)).all()
+    for e in employees:
+        if normalize_name(e.full_name) == name:
+            return e.full_name
+    prefix = name + " "
+    matches = [e for e in employees if normalize_name(e.full_name).startswith(prefix)]
+    return matches[0].full_name if len(matches) == 1 else None
+
+
 def find_user_by_name(db: Session, full_name: str):
     """Находит пользователя (учётку) по ФИО — регистронезависимо, в Python."""
     from app.models.models import User

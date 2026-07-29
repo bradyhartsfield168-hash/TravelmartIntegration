@@ -15,10 +15,16 @@ openpyxl==3.1.5
 # "mfo-sso" в публичном каталоге пакетов нет, и если ставить его просто по имени,
 # pip уйдёт в открытый интернет за пакетом с таким названием: любой посторонний
 # может зарегистрировать там пакет "mfo-sso", и его код выполнится на сервере портала.
-# ТОКЕН В ЭТОТ ФАЙЛ НЕ ВПИСЫВАТЬ — deploy-token (GitLab → Settings → Repository →
-# Deploy tokens, право read_repository) передаётся отдельно при установке, например:
-#   pip install -r requirements.txt --config-settings ...  (или через переменную окружения
-#   в URL: git+https://<user>:<token>@git.mfo.local/...) — не хранить токен в git.
+# ТОКЕН В ЭТОТ ФАЙЛ НЕ ВПИСЫВАТЬ (и не в саму строку зависимости вида
+# git+https://<user>:<token>@git.mfo.local/... — токен осядет в требованиях и в
+# логах pip). Рабочий способ — один раз настроить на сервере ~/.netrc (или git
+# credential helper) для хоста git.mfo.local, тогда обычный
+#   pip install -r requirements.txt
+# сам подхватит доступ. Пример ~/.netrc (право на файл — только владельцу):
+#   machine git.mfo.local
+#   login <deploy-token-username>
+#   password <deploy-token>
+# deploy-token — GitLab → Settings → Repository → Deploy tokens, право read_repository.
 # Локально сейчас установлена из склонированной копии (.sso-ref).
 mfo-sso @ git+https://git.mfo.local/mfo/company-projects/mfo-sso.git@v1.0.0
 ldap3==2.9.1

@@ -264,6 +264,45 @@ kept_full = ad_get_or_create(db, ad_short_form)
 check("ФИО из каталога в справочнике НЕТ, а прежнее ЕСТЬ -> прежнее сохраняется",
       kept_full.full_name == "Виноградов Алексей Евгеньевич", kept_full.full_name)
 
+print("=== Важное 1 (новое): НОВАЯ учётка руководителя заводится с короткой формой ФИО из каталога ===")
+# Раньше эта беда была починена только для УЖЕ заведённых учёток (см. "КРИТИЧЕСКОЕ 1"
+# выше). Но вход только через домен — значит учётки будут заводиться ПЕРВЫМ входом,
+# и короткая форма ФИО из каталога должна сводиться со справочником 1С ещё ДО того,
+# как считается роль — иначе новый руководитель молча получает «Сотрудника».
+new_boss_ad = AdUser(username="vinogradov.newhire", full_name="Виноградов Алексей",
+                      email="vinogradov.newhire@medfarmu.ru", role=None, groups=frozenset())
+new_boss_user = ad_get_or_create(db, new_boss_ad)
+check("новая учётка с короткой формой ФИО получает роль руководителя отдела",
+      new_boss_user.role == Role.DEPT_HEAD, new_boss_user.role)
+check("ФИО в учётке — каноническое (полное, с отчеством), а не короткое из каталога",
+      new_boss_user.full_name == "Виноградов Алексей Евгеньевич", new_boss_user.full_name)
+
+print("=== Важное 1 (новое): два совпадения по началу строки -> каноническое ФИО НЕ подставляется ===")
+# Заводим в справочнике двух однофамильцев с одинаковой «Фамилия Имя», разными
+# отчествами — короткая форма из каталога совпадает с началом ОБОИХ, и по правилу
+# однозначности каноническое ФИО подставляться не должно (уберём их за собой).
+from app.models.models import Employee
+amb1 = Employee(full_name="Сидоров Пётр Иванович", organization="МФО",
+                category=Employee.CAT_STAFF, is_active=True)
+amb2 = Employee(full_name="Сидоров Пётр Петрович", organization="МФО",
+                category=Employee.CAT_STAFF, is_active=True)
+db.add(amb1)
+db.add(amb2)
+db.flush()
+try:
+    ambiguous_ad = AdUser(username="sidorov.p", full_name="Сидоров Пётр",
+                          email="sidorov.p.ambiguous@medfarmu.ru", role=None, groups=frozenset())
+    ambiguous_user = ad_get_or_create(db, ambiguous_ad)
+    check("два совпадения по началу строки -> каноническое ФИО не подставилось "
+          "(осталось как пришло из каталога)",
+          ambiguous_user.full_name == "Сидоров Пётр", ambiguous_user.full_name)
+    check("роль в этом случае — «Сотрудник» (отдел по справочнику не определился)",
+          ambiguous_user.role == Role.EMPLOYEE, ambiguous_user.role)
+finally:
+    db.delete(amb1)
+    db.delete(amb2)
+    db.flush()
+
 print("=== Правка 2: пустая карта ролей не понижает существующего согласующего ===")
 existing_dir = User(full_name="Директор Существующий", email="director.existing@medfarmu.ru",
                      role=Role.DIRECTOR, password_hash="x")
@@ -464,27 +503,70 @@ finally:
 
 db.rollback()
 
-print("=== Важное 1: каталог недоступен -> честный 503, а не «неверный логин/пароль» ===")
+print("=== Важное 1 (испр.): каталог недоступен -> честный 503, БЕЗ подмены самой функции входа ===")
+# Раньше тест подменял ad_password_login целиком — это проверяло только то, что
+# auth.py умеет обработать AdUnavailable, а не то, что ad_login.py её реально
+# бросает при сбое связи (на старой версии кода тест тоже бы прошёл). Теперь идём
+# НАСТОЯЩИМ путём: подменяем ldap3.Connection на реально бросающий сетевую ошибку,
+# запрос honestly проходит через find_login_with_dn -> _service_bind -> _is_connection_error.
 from app.services.ad_login import AdUnavailable, TooManyAttempts
+from ldap3.core.exceptions import LDAPBindError, LDAPSocketOpenError
 
-def _raise_unavailable(login_name, password):
-    raise AdUnavailable("каталог не отвечает (подставлено тестом)")
 
-_orig_ad_pwd_login_unavail = ad_login_mod.ad_password_login
+class _NetworkDownConn:
+    def __init__(self, *a, **kw):
+        raise LDAPSocketOpenError("каталог не отвечает (подставлено тестом)")
+
+
+_orig_conn_down, _orig_server_down = ldap3.Connection, ldap3.Server
+_orig_ldap_url_down = settings.LDAP_URL
 _orig_bind_user_unavail = settings.LDAP_BIND_USER
 _orig_bind_pass_unavail = settings.LDAP_BIND_PASSWORD
-ad_login_mod.ad_password_login = _raise_unavailable
+ldap3.Connection = _NetworkDownConn
+ldap3.Server = _FakeServer  # до реального обращения дело не доходит, нужна только заглушка
+settings.LDAP_URL = "ldap://fake-down"
 settings.AD_LOGIN_ENABLED = True
 settings.LDAP_BIND_USER = "svc.test"
 settings.LDAP_BIND_PASSWORD = "svc.pass"
 try:
     resp = client.post("/api/auth/login", json={"email": "кто-угодно@medfarmu.ru", "password": "любой"})
-    check("сбой связи с каталогом -> 503 (не 401)", resp.status_code == 503, resp.status_code)
+    check("сбой связи с каталогом (настоящий путь) -> 503 (не 401)", resp.status_code == 503, resp.status_code)
 finally:
     settings.AD_LOGIN_ENABLED = False
     settings.LDAP_BIND_USER = _orig_bind_user_unavail
     settings.LDAP_BIND_PASSWORD = _orig_bind_pass_unavail
-    ad_login_mod.ad_password_login = _orig_ad_pwd_login_unavail
+    ldap3.Connection = _orig_conn_down
+    ldap3.Server = _orig_server_down
+    settings.LDAP_URL = _orig_ldap_url_down
+
+print("=== Мелкое (испр.): неверный пароль СЕРВИСНОЙ учётки -> тоже 503, не тихое «не нашли» ===")
+class _BadServiceCredsConn:
+    def __init__(self, *a, **kw):
+        raise LDAPBindError("invalid credentials (подставлено тестом)")
+
+
+_orig_conn_bad, _orig_server_bad = ldap3.Connection, ldap3.Server
+_orig_ldap_url_bad = settings.LDAP_URL
+_orig_bind_user_bad = settings.LDAP_BIND_USER
+_orig_bind_pass_bad = settings.LDAP_BIND_PASSWORD
+ldap3.Connection = _BadServiceCredsConn
+ldap3.Server = _FakeServer
+settings.LDAP_URL = "ldap://fake-badsvc"
+settings.LDAP_BIND_USER = "svc.wrongpass"
+settings.LDAP_BIND_PASSWORD = "wrongpass"
+try:
+    from app.services.ad_login import find_login_with_dn
+    try:
+        find_login_with_dn("ivanov@medfarmu.ru")
+        check("неверный пароль сервисной учётки -> AdUnavailable (не тихий None)", False)
+    except AdUnavailable:
+        check("неверный пароль сервисной учётки -> AdUnavailable (не тихий None)", True)
+finally:
+    ldap3.Connection = _orig_conn_bad
+    ldap3.Server = _orig_server_bad
+    settings.LDAP_URL = _orig_ldap_url_bad
+    settings.LDAP_BIND_USER = _orig_bind_user_bad
+    settings.LDAP_BIND_PASSWORD = _orig_bind_pass_bad
 
 print("=== Важное 6: выключатель включён «в пустоту» (без сервисной учётки) -> 503 ===")
 _orig_bind_user_off = settings.LDAP_BIND_USER
@@ -500,7 +582,10 @@ finally:
     settings.LDAP_BIND_USER = _orig_bind_user_off
     settings.LDAP_BIND_PASSWORD = _orig_bind_pass_off
 
-print("=== Важное 4: лимит неудачных попыток по логину (защита от блокировки в AD) ===")
+print("=== Важное 4 (испр.): лимит неудачных попыток — по паре «адрес+логин», не по одному логину ===")
+# Раньше лимит считался только по логину, а логин — рабочая почта, её знают все:
+# посторонний, зная чужой адрес, мог пятью запросами закрыть человеку вход на
+# 5 минут с ЕГО собственного компьютера. Чиним: считаем по паре адрес+логин.
 # LDAP не настроен -> find_login_with_dn отдаёт None без обращения к сети (безопасно
 # для теста), но лимит считается ДО этого шага — ровно то, что нужно проверить.
 _orig_bind_user_rl = settings.LDAP_BIND_USER
@@ -508,22 +593,39 @@ _orig_bind_pass_rl = settings.LDAP_BIND_PASSWORD
 settings.LDAP_BIND_USER = ""
 settings.LDAP_BIND_PASSWORD = ""
 rl_login = "rate.limit.test.user"
+addr_a, addr_b = "10.0.0.11", "10.0.0.22"
 try:
     for i in range(5):
-        result = ad_password_login(rl_login, "неверный")
-        check(f"попытка {i + 1}/5 не блокируется лимитом (входа всё равно нет)", result is None)
+        result = ad_password_login(rl_login, "неверный", client_addr=addr_a)
+        check(f"адрес A, попытка {i + 1}/5 не блокируется лимитом (входа всё равно нет)", result is None)
     try:
-        ad_password_login(rl_login, "неверный")
-        check("6-я попытка подряд -> TooManyAttempts", False)
+        ad_password_login(rl_login, "неверный", client_addr=addr_a)
+        check("адрес A, 6-я попытка подряд -> TooManyAttempts", False)
     except TooManyAttempts:
-        check("6-я попытка подряд -> TooManyAttempts", True)
-    other_login_result = ad_password_login("другой.логин.не.задет", "неверный")
-    check("лимит считается ПО ЛОГИНУ — другой логин им не задет", other_login_result is None)
+        check("адрес A, 6-я попытка подряд -> TooManyAttempts", True)
+
+    # Само исправление: тот же логин, но запрос с ДРУГОГО адреса — не заблокирован
+    # чужими попытками (раньше был бы заблокирован, т.к. лимит был общим на логин).
+    result_b = ad_password_login(rl_login, "неверный", client_addr=addr_b)
+    check("тот же логин с ДРУГОГО адреса не заблокирован чужими попытками", result_b is None)
+
+    other_login_result = ad_password_login("другой.логин.не.задет", "неверный", client_addr=addr_a)
+    check("лимит считается по паре адрес+логин — другой логин им не задет",
+          other_login_result is None)
 finally:
     settings.LDAP_BIND_USER = _orig_bind_user_rl
     settings.LDAP_BIND_PASSWORD = _orig_bind_pass_rl
-    ad_login_mod._failed_attempts.pop(ad_login_mod.normalize_login(rl_login), None)
-    ad_login_mod._failed_attempts.pop(ad_login_mod.normalize_login("другой.логин.не.задет"), None)
+    ad_login_mod._failed_attempts.pop(ad_login_mod._rate_limit_key(rl_login, addr_a), None)
+    ad_login_mod._failed_attempts.pop(ad_login_mod._rate_limit_key(rl_login, addr_b), None)
+    ad_login_mod._failed_attempts.pop(ad_login_mod._rate_limit_key("другой.логин.не.задет", addr_a), None)
+
+print("=== Мелкое: устаревшие записи лимита чистятся сами, словарь не растёт бесконечно ===")
+import time as _time_mod
+stale_key = ad_login_mod._rate_limit_key("stale.probe.user", "1.2.3.4")
+ad_login_mod._failed_attempts[stale_key] = [_time_mod.monotonic() - ad_login_mod._RATE_LIMIT_WINDOW_SEC - 10]
+ad_login_mod._check_rate_limit("someone.else", "9.9.9.9")  # любое обращение запускает чистку
+check("устаревшая запись лимита вычищена сама (по чужой паре адрес+логин)",
+      stale_key not in ad_login_mod._failed_attempts)
 
 print("=== Без почты нельзя создать заявку ===")
 from fastapi import HTTPException as _HTTPExc

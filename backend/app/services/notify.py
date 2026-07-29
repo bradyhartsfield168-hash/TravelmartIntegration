@@ -278,7 +278,14 @@ def plan_email(db: Session, request_id: int | None, to_email: str, subject: str,
     if "@" not in (to_email or ""):
         # Получатель без «собаки» — это доменный логин, подставленный вместо почты
         # (у человека в AD нет адреса, см. email_key в ad_login.py). Слать некуда.
+        # Записываем в журнал письма заявки, а не только в лог сервера — иначе
+        # на вкладке «Письма» не остаётся никакого следа о том, что письмо
+        # вообще планировалось.
         log.warning("Письмо «%s» не отправлено: получатель %r — не почта (нет @)", subject, to_email)
+        db.add(Notification(
+            request_id=request_id, to_email=to_email, subject=subject, body=body,
+            send_status="не отправлено: у получателя не указан адрес",
+        ))
         return
 
     # Тестовый режим: все письма перенаправляются на один адрес (см. config)

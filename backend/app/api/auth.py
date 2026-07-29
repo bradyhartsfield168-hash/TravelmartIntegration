@@ -31,7 +31,7 @@ def _user_out(user: User) -> UserOut:
 
 
 @router.post("/login", response_model=TokenOut)
-def login(data: LoginIn, db: Session = Depends(get_db)):
+def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
     """Вход. При AD_LOGIN_ENABLED=true — только через домен, локальные пароли не действуют."""
     from app.core.config import settings
 
@@ -46,12 +46,16 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
                                 "Вход через домен включён, но не настроен: обратитесь к администратору.")
 
         login_name = data.email  # можно вводить и доменный логин, и рабочую почту
+        # Адрес обратившегося — для лимита неудачных попыток (см. ad_login.py):
+        # считаем по паре «адрес + логин», а не по одному логину, иначе кто угодно,
+        # зная чужой рабочий адрес, мог бы закрыть человеку вход с ЕГО компьютера.
+        client_addr = request.client.host if request.client else ""
         # ad_password_login сам находит настоящий логин по введённому значению
         # (почта в форме может не совпадать с логином в каталоге), проверяет
         # пароль и читает данные. Любая причина неудачи — один и тот же честный
         # отказ, чтобы не подсказывать, какие учётные записи вообще существуют.
         try:
-            ad = ad_password_login(login_name, data.password)
+            ad = ad_password_login(login_name, data.password, client_addr=client_addr)
         except TooManyAttempts:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                                 "Слишком много неудачных попыток, подождите несколько минут")

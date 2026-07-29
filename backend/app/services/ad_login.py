@@ -41,33 +41,84 @@ def _is_connection_error(exc: Exception) -> bool:
     return isinstance(exc, (LDAPSocketOpenError, LDAPSocketReceiveError, LDAPSocketSendError))
 
 
+def _service_bind(cfg: Config):
+    """Подключается к каталогу СЕРВИСНОЙ учёткой (для поиска логина и чтения данных).
+
+    Бросает AdUnavailable в ДВУХ случаях: каталог недоступен по сети, ИЛИ сама
+    сервисная учётка не смогла войти (неверный пароль и т.п. — LDAPBindError).
+    Раньше вторая причина тихо превращалась в «пользователя не нашли», и человек,
+    который просто пытается войти своим верным паролем, получал обманчивое
+    «неверный логин или пароль» — хотя настоящая причина в том, что сломана
+    сервисная учётка на стороне IT. Здесь обе причины — честный отказ с явной
+    строкой в журнале, чтобы её было видно отдельно от «пользователь не найден»."""
+    from ldap3 import Connection, NONE, Server
+    from ldap3.core.exceptions import LDAPBindError
+    try:
+        server = Server(cfg.ldap_url, get_info=NONE, connect_timeout=5)
+        return Connection(server, user=cfg.ldap_bind_user, password=cfg.ldap_bind_password,
+                           auto_bind=True, receive_timeout=10)
+    except LDAPBindError as exc:
+        log.error("AD: сервисная учётная запись не смогла войти в каталог "
+                  "(проверьте логин/пароль сервисной учётки в настройках): %s", exc)
+        raise AdUnavailable(str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        if _is_connection_error(exc):
+            log.error("AD: каталог недоступен (сервисное подключение): %s", exc)
+            raise AdUnavailable(str(exc)) from exc
+        raise
+
+
 # --- Защита от блокировки доменных учёток частыми неверными попытками ---
 # ponytail: счётчик в памяти одного процесса. При нескольких процессах/серверах
 # понадобится общее хранилище (например Redis) — сейчас портал работает одним процессом.
+#
+# Считаем по ПАРЕ «адрес обратившегося + логин», а не по одному логину: логин —
+# это рабочая почта, её знает любой коллега, и счётчик по одному логину позволял
+# ПОСТОРОННЕМУ, который просто знает чужой адрес, пятью запросами закрыть
+# человеку вход на 5 минут (и повторять это бесконечно) — с ЕГО собственного
+# компьютера тоже. С парой «адрес+логин» чужие запросы копят свой отдельный
+# счётчик и не трогают счётчик настоящего пользователя.
 _RATE_LIMIT_MAX = 5
 _RATE_LIMIT_WINDOW_SEC = 5 * 60
 _failed_attempts: dict[str, list[float]] = {}
 
 
-def _check_rate_limit(raw_login: str) -> None:
-    """Бросает TooManyAttempts, если по этому логину уже было ≥5 неудач за 5 минут.
-    Проверяется ДО обращения к домену — при превышении лимита сеть не трогаем вовсе."""
+def _rate_limit_key(raw_login: str, client_addr: str) -> str:
+    return f"{(client_addr or '').strip()}|{normalize_login(raw_login)}"
+
+
+def _purge_stale_attempts(now: float) -> None:
+    """Чистит из словаря записи старше окна — по ВСЕМ парам адрес+логин, не только
+    по текущей. Без этого при переборе случайных логинов/адресов словарь рос бы
+    неограниченно (записи, чьё окно давно прошло, никогда бы не удалялись)."""
+    for key in list(_failed_attempts.keys()):
+        fresh = [t for t in _failed_attempts[key] if now - t < _RATE_LIMIT_WINDOW_SEC]
+        if fresh:
+            _failed_attempts[key] = fresh
+        else:
+            _failed_attempts.pop(key, None)
+
+
+def _check_rate_limit(raw_login: str, client_addr: str) -> None:
+    """Бросает TooManyAttempts, если с этого адреса по этому логину уже было
+    ≥5 неудач за 5 минут. Проверяется ДО обращения к домену — при превышении
+    лимита сеть не трогаем вовсе."""
     import time
-    key = normalize_login(raw_login)
     now = time.monotonic()
-    attempts = [t for t in _failed_attempts.get(key, []) if now - t < _RATE_LIMIT_WINDOW_SEC]
-    _failed_attempts[key] = attempts
-    if len(attempts) >= _RATE_LIMIT_MAX:
+    _purge_stale_attempts(now)
+    key = _rate_limit_key(raw_login, client_addr)
+    if len(_failed_attempts.get(key, [])) >= _RATE_LIMIT_MAX:
         raise TooManyAttempts(key)
 
 
-def _register_failed_attempt(raw_login: str) -> None:
+def _register_failed_attempt(raw_login: str, client_addr: str) -> None:
     import time
-    _failed_attempts.setdefault(normalize_login(raw_login), []).append(time.monotonic())
+    key = _rate_limit_key(raw_login, client_addr)
+    _failed_attempts.setdefault(key, []).append(time.monotonic())
 
 
-def _reset_rate_limit(raw_login: str) -> None:
-    _failed_attempts.pop(normalize_login(raw_login), None)
+def _reset_rate_limit(raw_login: str, client_addr: str) -> None:
+    _failed_attempts.pop(_rate_limit_key(raw_login, client_addr), None)
 
 
 def sso_config() -> Config:
@@ -191,15 +242,12 @@ def find_login_with_dn(raw: str) -> tuple[str, str | None] | None:
         filt = f"(&{person}(|(mail={safe})(userPrincipalName={safe})))"
     else:
         filt = f"(&{person}(sAMAccountName={safe}))"
+    from ldap3 import SUBTREE
     try:
-        from ldap3 import SUBTREE, NONE, Connection, Server
-        server = Server(cfg.ldap_url, get_info=NONE, connect_timeout=5)
-        conn = Connection(server, user=cfg.ldap_bind_user, password=cfg.ldap_bind_password,
-                           auto_bind=True, receive_timeout=10)
+        conn = _service_bind(cfg)
+    except AdUnavailable:
+        raise
     except Exception as exc:  # noqa: BLE001
-        if _is_connection_error(exc):
-            log.error("AD: каталог недоступен при поиске логина (%s)", exc)
-            raise AdUnavailable(str(exc)) from exc
         log.warning("AD: сервисный вход в каталог не удался при поиске логина (%s)", exc)
         return None
     try:
@@ -237,20 +285,17 @@ def find_login(raw: str) -> str | None:
 
 def _require_ldap_reachable(cfg: Config) -> None:
     """Пробное подключение сервисной учёткой — только чтобы отличить «каталог
-    недоступен» от «пользователь не найден». Нужно отдельно от lookup_user:
-    библиотека mfo-sso сама ловит сбой сервисного bind-а внутри себя и просто
-    возвращает None — снаружи разницы не увидеть, если не проверить связь сами."""
-    from ldap3 import Connection, NONE, Server
+    недоступен/не настроен» от «пользователь не найден». Нужно отдельно от
+    lookup_user: библиотека mfo-sso сама ловит сбой сервисного bind-а внутри себя
+    и просто возвращает None — снаружи разницы не увидеть, если не проверить связь
+    сами. Неверные сервисные креды — та же «недоступность» (см. _service_bind)."""
     try:
-        server = Server(cfg.ldap_url, get_info=NONE, connect_timeout=5)
-        conn = Connection(server, user=cfg.ldap_bind_user, password=cfg.ldap_bind_password,
-                           auto_bind=True, receive_timeout=10)
-        conn.unbind()
-    except Exception as exc:  # noqa: BLE001
-        if _is_connection_error(exc):
-            log.error("AD: каталог недоступен (пробное подключение сервисной учёткой): %s", exc)
-            raise AdUnavailable(str(exc)) from exc
-        # иначе — неверные сервисные креды и т.п., это не «каталог недоступен»
+        conn = _service_bind(cfg)
+    except AdUnavailable:
+        raise
+    except Exception:  # noqa: BLE001 — прочие сбои бинда здесь не считаем недоступностью
+        return
+    conn.unbind()
 
 
 def lookup_ad_user(username: str) -> AdUser | None:
@@ -274,7 +319,7 @@ def lookup_ad_user(username: str) -> AdUser | None:
         return None
 
 
-def ad_password_login(raw_login: str, password: str) -> AdUser | None:
+def ad_password_login(raw_login: str, password: str, client_addr: str = "") -> AdUser | None:
     """Полный путь входа по паролю: введённое значение → логин → пароль → данные.
 
     Сначала находим настоящий sAMAccountName и distinguishedName (форма принимает
@@ -285,18 +330,21 @@ def ad_password_login(raw_login: str, password: str) -> AdUser | None:
     с каталогом — отдельно, исключением AdUnavailable (см. вызывающий код в auth.py).
 
     Лимит попыток (защита доменных учёток от блокировки) проверяется ДО обращения
-    к домену — при превышении домен вообще не трогаем.
+    к домену — при превышении домен вообще не трогаем. Считается по ПАРЕ «адрес
+    обратившегося (client_addr) + логин» — иначе посторонний, который просто
+    знает чужой рабочий адрес (это не секрет), мог бы закрыть человеку вход,
+    посылая запросы с его логином со своего компьютера.
     """
-    _check_rate_limit(raw_login)
+    _check_rate_limit(raw_login, client_addr)
     found = find_login_with_dn(raw_login)
     if not found:
-        _register_failed_attempt(raw_login)
+        _register_failed_attempt(raw_login, client_addr)
         return None
     login, dn = found
     if not check_password(login, password, dn=dn):
-        _register_failed_attempt(raw_login)
+        _register_failed_attempt(raw_login, client_addr)
         return None
-    _reset_rate_limit(raw_login)
+    _reset_rate_limit(raw_login, client_addr)
     return lookup_ad_user(login)
 
 
@@ -305,13 +353,20 @@ def resolve_ad_role(groups, config: Config | None = None) -> str | None:
     return resolve_role(groups, config=config or sso_config())
 
 
-def portal_role_for(ad: AdUser, db) -> str:
-    """Роль в портале: группа AD → справочник 1С → «Сотрудник»."""
+def portal_role_for(ad: AdUser, db, full_name: str | None = None) -> str:
+    """Роль в портале: группа AD → справочник 1С → «Сотрудник».
+
+    full_name — ФИО, по которому ищем в справочнике. ad_get_or_create передаёт
+    сюда ФИО, уже СВЕДЁННОЕ со справочником 1С (см. resolve_canonical_name в
+    employees.py): короткая форма из каталога («Фамилия Имя» без отчества) в
+    справочнике не находится, и человек-руководитель молча получал бы роль
+    «Сотрудник». Без явного параметра (например, из check_ad.py) берём ФИО
+    прямо из ad, как раньше."""
     role = ad.role if ad.role in GROUP_ROLES else resolve_ad_role(ad.groups)
     if role in GROUP_ROLES:
         return role
     from app.services.employees import find_employee
-    emp = find_employee(db, ad.full_name)
+    emp = find_employee(db, full_name if full_name is not None else ad.full_name)
     if emp is not None and emp.is_dept_head:
         return Role.DEPT_HEAD
     return Role.EMPLOYEE
@@ -334,6 +389,20 @@ def email_key(ad: AdUser) -> str:
 def ad_get_or_create(db, ad: AdUser):
     """Учётная запись портала по данным из AD: завести или обновить.
 
+    ФИО: каталог часто отдаёт короткую форму («Фамилия Имя», без отчества).
+    Отдел/руководитель/лимиты и роль «руководитель отдела» определяются по
+    СПРАВОЧНИКУ 1С, где ФИО обычно полное. Поэтому СНАЧАЛА ищем каноническое
+    (полное) ФИО в справочнике (resolve_canonical_name в employees.py: точное
+    совпадение, иначе однозначный поиск по началу строки) — по ФИО из каталога,
+    а если там не нашлось, то по прежнему ФИО учётной записи (оно могло уже
+    быть каноническим). ТОЛЬКО этим итоговым ФИО пользуемся дальше — и для
+    записи в учётную запись, и для подсчёта роли. Раньше роль считалась по ФИО
+    из каталога ДО сверки со справочником, то есть по несверенному значению:
+    новый руководитель отдела, чья учётка заводится первым входом, получал бы
+    короткую форму ФИО, не находил себя в справочнике и молча оставался
+    «Сотрудником» — с той же бедой, ради которой чинили прошлый раз (для уже
+    существующих учёток), но на новой ветке (для только что заводимых).
+
     Роль пересчитывается, только если она «управляется» картой групп AD —
     иначе первая же группа, которую пришлют IT (пусть для одной-единственной
     роли), выключила бы защиту сразу для ВСЕХ ролей: директор, HR и
@@ -352,6 +421,7 @@ def ad_get_or_create(db, ad: AdUser):
     from sqlalchemy.exc import IntegrityError
     from app.core.security import hash_password
     from app.models.models import User
+    from app.services.employees import resolve_canonical_name
 
     key = email_key(ad)
     user = db.scalar(select(User).where(User.email == key))
@@ -367,11 +437,33 @@ def ad_get_or_create(db, ad: AdUser):
             if user is not None:
                 user.email = key
 
+    # Каноническое ФИО (см. докстринг выше): сначала пробуем ФИО из каталога,
+    # если не вышло — прежнее ФИО учётной записи (для новой учётки его нет).
+    prev_name = user.full_name if user is not None else None
+    canonical = None
+    if ad.full_name:
+        canonical = resolve_canonical_name(db, ad.full_name)
+    if canonical is None and prev_name:
+        canonical = resolve_canonical_name(db, prev_name)
+
+    if canonical is not None:
+        final_name = canonical
+    else:
+        final_name = ad.full_name or prev_name or key
+        if ad.full_name:
+            log.warning(
+                "AD: сотрудник %r не найден в справочнике 1С (ни точным совпадением, "
+                "ни однозначно по началу строки) — роль будет «Сотрудник», отдел не "
+                "определится, письма согласования по отделу не придут",
+                ad.full_name,
+            )
+
     cfg = sso_config()
-    role = portal_role_for(ad, db)
+    role = portal_role_for(ad, db, full_name=final_name)
+
     if user is None:
         user = User(
-            full_name=ad.full_name or key, email=key, role=role,
+            full_name=final_name, email=key, role=role,
             # локального пароля нет: вход только через домен
             password_hash=hash_password(secrets.token_urlsafe(24)),
         )
@@ -387,24 +479,8 @@ def ad_get_or_create(db, ad: AdUser):
             if user is None:
                 raise
     else:
-        if ad.full_name and ad.full_name != user.full_name:
-            from app.services.employees import find_employee
-            if find_employee(db, ad.full_name) is not None:
-                # ФИО из каталога есть в справочнике 1С — берём его (свежее и проверенное).
-                user.full_name = ad.full_name
-            elif user.full_name and find_employee(db, user.full_name) is not None:
-                # В домене часто короткая форма ФИО (без отчества) — от справочника
-                # 1С зависят отдел, руководитель и письма согласования. Если каталог
-                # даёт форму, которой в справочнике нет, а прежняя форма в справочнике
-                # ЕСТЬ — оставляем прежнюю, чтобы не потерять связку со справочником.
-                log.warning(
-                    "AD: ФИО из каталога %r не найдено в справочнике 1С, оставляю прежнее "
-                    "ФИО учётной записи %r (оно в справочнике есть)",
-                    ad.full_name, user.full_name,
-                )
-            else:
-                # Ни то, ни другое ФИО не в справочнике — лучше свежие данные, чем никакие.
-                user.full_name = ad.full_name
+        if final_name != user.full_name:
+            user.full_name = final_name
         if user.role != Role.ADMIN:
             roles_in_map = {r for r, _ in cfg.role_map}
             if user.role in roles_in_map:
