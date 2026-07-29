@@ -1,7 +1,7 @@
 // Журнал действий и писем по всей системе. Виден только администратору:
 // сервер отдаёт 403 остальным, пункт меню им тоже не показывается.
 import { useEffect, useState } from 'react'
-import { Alert, Card, Table, Tabs, Typography } from 'antd'
+import { Alert, Card, Grid, Table, Tabs, Typography } from 'antd'
 import { Link } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { api, errorText } from '../api'
@@ -23,6 +23,7 @@ const requestLink = (id: number | null) =>
 const when = (v: string) => dayjs(v).format('DD.MM.YYYY HH:mm')
 
 export default function JournalPage() {
+  const wide = Grid.useBreakpoint().md
   const [audit, setAudit] = useState<AuditRow[]>([])
   const [mails, setMails] = useState<MailRow[]>([])
   const [totals, setTotals] = useState({ audit: 0, mails: 0 })
@@ -76,11 +77,11 @@ export default function JournalPage() {
             <Tabs items={[
               { key: 'audit', label: `Действия (${totals.audit})`, children: (
                 <Table<AuditRow> rowKey="id" size="small" loading={loading} dataSource={audit}
-                  scroll={{ x: 'max-content' }}
+                  scroll={wide ? undefined : { x: 'max-content' }}
                   columns={auditColumns} pagination={{ pageSize: 50 }} />) },
               { key: 'mails', label: `Письма (${totals.mails})`, children: (
                 <Table<MailRow> rowKey="id" size="small" loading={loading} dataSource={mails}
-                  scroll={{ x: 'max-content' }}
+                  scroll={wide ? undefined : { x: 'max-content' }}
                   columns={mailColumns} pagination={{ pageSize: 50 }} />) },
             ]} />
           </Card>

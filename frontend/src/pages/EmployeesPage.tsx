@@ -1,6 +1,6 @@
 // Справочник сотрудников (модуль 15). Данные — из выгрузок 1С, лежат в базе портала.
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Card, Input, Select, Space, Table, Tag, Typography } from 'antd'
+import { Alert, Card, Grid, Input, Select, Space, Table, Tag, Typography } from 'antd'
 import { api, errorText } from '../api'
 
 interface EmployeeRow {
@@ -16,6 +16,7 @@ interface EmployeeRow {
 }
 
 export default function EmployeesPage() {
+  const wide = Grid.useBreakpoint().md
   const [rows, setRows] = useState<EmployeeRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -81,7 +82,8 @@ export default function EmployeesPage() {
                 </Typography.Text>
               )}
             </Space>
-            <Table<EmployeeRow> rowKey="id" size="small" loading={loading} scroll={{ x: 'max-content' }}
+            <Table<EmployeeRow> rowKey="id" size="small" loading={loading}
+              scroll={wide ? undefined : { x: 'max-content' }}
               dataSource={filtered} columns={columns} pagination={{ pageSize: 50 }} />
           </Space>
         </Card>

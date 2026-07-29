@@ -1,6 +1,6 @@
 // Список заявок: плитки сводки + вкладки по роли + фильтр по отделу и поиск по ФИО
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
-import { Button, Card, Input, Select, Space, Table, Tabs, Tag, Typography } from 'antd'
+import { Button, Card, Grid, Input, Select, Space, Table, Tabs, Tag, Typography } from 'antd'
 import { Link, useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { api, type RequestItem, type User } from '../api'
@@ -10,12 +10,32 @@ const statusColor: Record<string, string> = {
   'В процессе': 'blue', 'Завершено': 'green', 'Согласование невозможно': 'red',
 }
 
+// Короткие названия этапов для списка: полные («Согласование руководителем отдела»)
+// не помещаются в таблицу. В карточке заявки остаются полные.
+const SHORT_STAGE: Record<string, string> = {
+  dept_head_review: 'Руководитель отдела',
+  director_review: 'Ген. директор',
+  office_manager: 'Оформление билетов',
+  sbis_signing: 'Подписание в СБИС',
+  closed: 'Закрыто',
+  rejected: 'Отклонено',
+}
+
+/** «08.08 — 10.08.2026»: год пишем один раз, если поездка внутри одного года. */
+const tripDates = (start: string, end: string) => {
+  const a = dayjs(start); const b = dayjs(end)
+  return a.year() === b.year()
+    ? `${a.format('DD.MM')} — ${b.format('DD.MM.YYYY')}`
+    : `${a.format('DD.MM.YYYY')} — ${b.format('DD.MM.YYYY')}`
+}
+
 export default function RequestsList() {
   const [rows, setRows] = useState<RequestItem[]>([])
   const [loading, setLoading] = useState(true)
   const [dept, setDept] = useState<string | undefined>()
   const [query, setQuery] = useState('')
   const navigate = useNavigate()
+  const wide = Grid.useBreakpoint().md
   const me: User | null = JSON.parse(localStorage.getItem('user') ?? 'null')
   const role = me?.role
   const hasQueue = role === 'dept_head' || role === 'director'
@@ -54,27 +74,40 @@ export default function RequestsList() {
     setActiveTile((cur) => (cur === t.key ? null : t.key))
   }
 
+  // Колонки подрезаны, чтобы таблица помещалась в окно без горизонтальной прокрутки:
+  // длинные значения обрезаются многоточием (ellipsis) и показываются целиком по наведению.
   const columns = [
-    { title: '№', dataIndex: 'id', width: 60 },
-    { title: '№ на сайте', dataIndex: 'external_id', width: 110, render: (v: string | null) => v ?? '—' },
-    { title: 'Сотрудник', dataIndex: 'employee_name',
+    { title: '№', dataIndex: 'id', width: 56 },
+    { title: '№ на сайте', dataIndex: 'external_id', width: 92, render: (v: string | null) => v ?? '—' },
+    { title: 'Сотрудник', dataIndex: 'employee_name', ellipsis: true,
       render: (v: string, r: RequestItem) => <Link to={`/requests/${r.id}`}>{v}</Link> },
-    { title: 'Отдел', dataIndex: 'department', width: 160, render: (v: string | null) => v ?? '—' },
-    { title: 'Куда', render: (_: unknown, r: RequestItem) => `${r.destination_country}, ${r.destination_city}` },
-    { title: 'Даты', render: (_: unknown, r: RequestItem) =>
-        `${dayjs(r.date_start).format('DD.MM.YYYY')} — ${dayjs(r.date_end).format('DD.MM.YYYY')}` },
-    { title: 'Этап', dataIndex: 'stage_title' },
-    { title: 'Статус', dataIndex: 'status', width: 200,
+    { title: 'Отдел', dataIndex: 'department', width: 150, ellipsis: true,
+      render: (v: string | null) => v ?? '—' },
+    // Страну показываем только для заграницы — «Россия» в каждой строке съедала место
+    { title: 'Куда', width: 150, ellipsis: true,
+      render: (_: unknown, r: RequestItem) =>
+        r.destination_country && r.destination_country !== 'Россия'
+          ? `${r.destination_country}, ${r.destination_city}` : r.destination_city },
+    { title: 'Даты', width: 150,
+      render: (_: unknown, r: RequestItem) => tripDates(r.date_start, r.date_end) },
+    { title: 'Этап', dataIndex: 'stage', width: 170, ellipsis: true,
+      render: (v: string, r: RequestItem) => SHORT_STAGE[v] ?? r.stage_title },
+    // «Согласование невозможно» в узкую колонку не влезает — в списке пишем коротко,
+    // полное название статуса остаётся в карточке заявки.
+    { title: 'Статус', dataIndex: 'status', width: 150,
       render: (v: string, r: RequestItem) => (<>
-        <Tag color={statusColor[v]}>{v}</Tag>
-        {r.returned_by_director && r.status === 'В процессе' && <Tag color="orange">возвращена директором</Tag>}
+        <Tag color={statusColor[v]} style={{ marginInlineEnd: 0 }} title={v}>
+          {v === 'Согласование невозможно' ? 'Невозможно' : v}</Tag>
+        {r.returned_by_director && r.status === 'В процессе' &&
+          <Tag color="orange" style={{ marginInlineStart: 4, marginInlineEnd: 0 }}>возврат</Tag>}
       </>) },
   ]
 
   const renderTable = (data: RequestItem[]) => (
-    // scroll x: на узком экране таблица прокручивается внутри себя, а не распирает страницу
+    // На широком экране таблица помещается целиком; прокрутка внутри себя включается
+    // только на узком, чтобы не распирать страницу вбок.
     <Table<RequestItem> rowKey="id" size="small" loading={loading} dataSource={data} columns={columns}
-      scroll={{ x: 'max-content' }}
+      scroll={wide ? undefined : { x: 'max-content' }}
       onRow={(r) => ({ onClick: () => navigate(`/requests/${r.id}`), style: { cursor: 'pointer' } })} />
   )
 
