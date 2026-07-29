@@ -88,9 +88,83 @@ def check_password(username: str, password: str) -> bool:
         return False
 
 
+_LDAP_ESCAPE = {"\\": "\\5c", "*": "\\2a", "(": "\\28", ")": "\\29", "\x00": "\\00"}
+
+
+def _escape_ldap(value: str) -> str:
+    """Экранирование спецсимволов LDAP-фильтра (RFC 4515): ввод из формы входа
+    не должен ломать или подменять запрос к каталогу."""
+    return "".join(_LDAP_ESCAPE.get(ch, ch) for ch in value)
+
+
+def find_login(raw: str) -> str | None:
+    """Настоящий sAMAccountName по тому, что человек ввёл в форму входа.
+
+    Учётка в каталоге может называться иначе, чем рабочая почта (`ivanov@medfarmu.ru`
+    в форме, а в AD — `ivanov.i`). Если во введённом есть «собака» — считаем, что
+    ввели почту, и ищем по атрибутам `mail`/`userPrincipalName`. Иначе — ввели сам
+    доменный логин, ищем по `sAMAccountName`. Поиск — сервисной учёткой, как в
+    `lookup_user` библиотеки mfo-sso. Любой сбой (не настроено, каталог недоступен,
+    никого не нашли) — None, без внутренней ошибки сервера наружу.
+    """
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    cfg = sso_config()
+    if not cfg.ldap_configured:
+        return None
+    safe = _escape_ldap(raw)
+    filt = f"(|(mail={safe})(userPrincipalName={safe}))" if "@" in raw else f"(sAMAccountName={safe})"
+    try:
+        from ldap3 import SUBTREE, NONE, Connection, Server
+        server = Server(cfg.ldap_url, get_info=NONE, connect_timeout=5)
+        conn = Connection(server, user=cfg.ldap_bind_user, password=cfg.ldap_bind_password,
+                           auto_bind=True, receive_timeout=10)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("AD: сервисный вход в каталог не удался при поиске логина (%s)", exc)
+        return None
+    try:
+        conn.search(cfg.ldap_base_dn, filt, search_scope=SUBTREE, attributes=["sAMAccountName"])
+        if not conn.entries:
+            return None
+        entry = conn.entries[0]
+        return str(entry.sAMAccountName) if getattr(entry, "sAMAccountName", None) else None
+    except Exception as exc:  # noqa: BLE001
+        log.warning("AD: поиск логина по каталогу не удался (%s)", exc)
+        return None
+    finally:
+        conn.unbind()
+
+
 def lookup_ad_user(username: str) -> AdUser | None:
-    """Личность и группы из каталога (сервисной учёткой), без запрета по группам."""
-    return lookup_user(normalize_login(username), config=sso_config())
+    """Личность и группы из каталога (сервисной учёткой), без запрета по группам.
+
+    Сбой каталога библиотека ловит только на этапе входа сервисной учёткой — сам
+    поиск (conn.search) может бросить исключение при обрыве связи. Подстраховано
+    здесь, чтобы наружу уходил честный отказ, а не «внутренняя ошибка сервера».
+    """
+    try:
+        return lookup_user(normalize_login(username), config=sso_config())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("AD: каталог недоступен при поиске %s (%s)", username, exc)
+        return None
+
+
+def ad_password_login(raw_login: str, password: str) -> AdUser | None:
+    """Полный путь входа по паролю: введённое значение → логин → пароль → данные.
+
+    Сначала находим настоящий sAMAccountName (форма принимает и почту, и логин —
+    они не обязаны совпадать), только потом проверяем пароль по нему. Любая
+    неудача (логин не нашли / пароль неверный / каталог недоступен) — None:
+    наружу должен уходить один и тот же честный отказ, не подсказывающий,
+    какие учётные записи вообще существуют.
+    """
+    login = find_login(raw_login)
+    if not login:
+        return None
+    if not check_password(login, password):
+        return None
+    return lookup_ad_user(login)
 
 
 def resolve_ad_role(groups, config: Config | None = None) -> str | None:
@@ -128,17 +202,34 @@ def ad_get_or_create(db, ad: AdUser):
     """Учётная запись портала по данным из AD: завести или обновить.
 
     Роль пересчитывается на каждом входе — убрали из группы AD, права уходят.
-    Исключение: роль «Администратор», выданную вручную (set_role.py), вход не
-    понижает — иначе администратор портала, которого нет в группе AD, потерял бы
-    доступ к журналу при первом же входе.
+    Исключения: (1) роль «Администратор», выданную вручную (set_role.py), вход
+    не понижает; (2) пока MFO_SSO_ROLE_MAP пустая (IT ещё не прислали названия
+    групп), роль существующего пользователя вообще не трогаем — иначе директор,
+    HR и офис-менеджер при первом же входе через AD получили бы «Сотрудника»
+    и согласование встало бы. Новым пользователям в этом случае роль всё равно
+    ставится (как и раньше — «Сотрудник», либо руководитель отдела по 1С).
     """
     import secrets
     from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
     from app.core.security import hash_password
     from app.models.models import User
 
     key = email_key(ad)
     user = db.scalar(select(User).where(User.email == key))
+
+    # Почта в AD появилась ПОЗЖЕ логина: раньше учётку завели с email=логин
+    # (см. email_key), теперь у человека настоящая почта и ключ поиска другой —
+    # без этой подстраховки при каждом появлении почты заводилась бы вторая
+    # учётка, а вся история решений оставалась на первой.
+    if user is None and has_real_email(ad.email):
+        login_key = normalize_login(ad.username)
+        if login_key and login_key != key:
+            user = db.scalar(select(User).where(User.email == login_key))
+            if user is not None:
+                user.email = key
+
+    cfg = sso_config()
     role = portal_role_for(ad, db)
     if user is None:
         user = User(
@@ -147,10 +238,26 @@ def ad_get_or_create(db, ad: AdUser):
             password_hash=hash_password(secrets.token_urlsafe(24)),
         )
         db.add(user)
+        try:
+            db.flush()
+        except IntegrityError:
+            # Два одновременных первых входа одного человека — гонка на
+            # уникальности почты. Учётку уже завёл параллельный запрос:
+            # откатываем свою попытку и читаем то, что получилось.
+            db.rollback()
+            user = db.scalar(select(User).where(User.email == key))
+            if user is None:
+                raise
     else:
         if ad.full_name:
             user.full_name = ad.full_name
         if user.role != Role.ADMIN:
-            user.role = role
+            if not cfg.role_map:
+                log.warning(
+                    "MFO_SSO_ROLE_MAP не настроена — роль пользователя %s (%s) не тронута (осталась %s)",
+                    user.email, ad.username, user.role,
+                )
+            else:
+                user.role = role
     db.flush()
     return user

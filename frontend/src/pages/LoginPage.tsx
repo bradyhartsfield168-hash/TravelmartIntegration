@@ -38,10 +38,10 @@ export default function LoginPage() {
           <Typography.Text type="secondary">корпоративный сервис согласования</Typography.Text>
         </div>
         <Form layout="vertical" onFinish={finish}>
-          <Form.Item name="email" label="Рабочая почта"
-            rules={[{ required: true, type: 'email', message: 'Укажите почту',
+          <Form.Item name="email" label="Доменный логин или рабочая почта"
+            rules={[{ required: true, message: 'Укажите логин или почту',
               transform: (v) => String(v ?? '').trim() }]}>
-            <Input placeholder="name@medfarmu.ru" />
+            <Input placeholder="ivanov.i или name@medfarmu.ru" />
           </Form.Item>
           <Form.Item name="password" label="Пароль" rules={[{ required: true, message: 'Укажите пароль' }]}>
             <Input.Password />

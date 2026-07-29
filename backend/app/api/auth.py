@@ -1,6 +1,8 @@
 """Вход в систему. Самостоятельной регистрации НЕТ (решение от 2026-07-08):
 пользователей заводят централизованно (в будущем — через Active Directory, Фаза 5;
 сейчас — автоматически при старте сервера, см. services/seed.py)."""
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,6 +13,14 @@ from app.models.models import User, Role
 from app.schemas.schemas import LoginIn, TokenOut, UserOut
 
 router = APIRouter(prefix="/api/auth", tags=["Вход"])
+log = logging.getLogger("portal.ad")
+
+# Машинные коды ошибок из библиотеки mfo-sso → русский текст пользователю.
+# Код остаётся в журнале (по нему ищут причину), наружу уходит понятный текст.
+_SSO_ERROR_TEXT = {
+    "sso_disabled": "Единый вход через шлюз выключен",
+    "gateway_untrusted": "Шлюз единого входа не подтверждён",
+}
 
 
 def _user_out(user: User) -> UserOut:
@@ -26,14 +36,20 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
     from app.core.config import settings
 
     if settings.AD_LOGIN_ENABLED:
-        from app.services.ad_login import ad_get_or_create, check_password, lookup_ad_user
+        from app.services.ad_login import ad_get_or_create, ad_password_login
         login_name = data.email  # можно вводить и доменный логин, и рабочую почту
-        if not check_password(login_name, data.password):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверный логин или пароль домена")
-        ad = lookup_ad_user(login_name)
+        # ad_password_login сам находит настоящий логин по введённому значению
+        # (почта в форме может не совпадать с логином в каталоге), проверяет
+        # пароль и читает данные. Любая причина неудачи — один и тот же честный
+        # отказ, чтобы не подсказывать, какие учётные записи вообще существуют.
+        try:
+            ad = ad_password_login(login_name, data.password)
+        except Exception:  # noqa: BLE001 — сбой каталога не должен выглядеть как 500
+            log.exception("AD: сбой при входе по паролю")
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                                "Каталог домена сейчас недоступен. Попробуйте позже.")
         if ad is None:
-            raise HTTPException(status.HTTP_403_FORBIDDEN,
-                                "Учётная запись не найдена в каталоге домена. Обратитесь в IT.")
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверный логин или пароль")
         user = ad_get_or_create(db, ad)
         if not user.is_active:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
@@ -63,12 +79,19 @@ def sso_login(request: Request, db: Session = Depends(get_db)):
     try:
         verify_gateway_secret(request.headers.get("X-Auth-Gateway", ""), config=sso_config())
     except SsoError as exc:
-        raise HTTPException(exc.status_code, exc.detail)
+        log.info("SSO отказ: %s", exc.detail)  # код — в журнал, тексту наружу — по-русски
+        raise HTTPException(exc.status_code, _SSO_ERROR_TEXT.get(exc.detail, "Единый вход недоступен"))
 
     username = normalize_remote_user(request.headers.get("X-Remote-User", ""))
     if not username:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "no_remote_user")
-    ad = lookup_ad_user(username)
+        log.info("SSO отказ: no_remote_user")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Шлюз не передал пользователя")
+    try:
+        ad = lookup_ad_user(username)
+    except Exception:  # noqa: BLE001 — сбой каталога не должен выглядеть как 500
+        log.exception("AD: сбой при едином входе")
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Каталог домена сейчас недоступен. Попробуйте позже.")
     if ad is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "Учётная запись не найдена в каталоге домена. Обратитесь в IT.")

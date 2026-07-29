@@ -19,6 +19,72 @@ def check(name, cond, extra=""):
 
 db = SessionLocal()
 
+print("=== Правка 4: живые проверки через TestClient ===")
+# Делаем это ПЕРВЫМ делом, до того как `db` наберёт непрочитанные flush-без-commit
+# правки (они появятся ниже по файлу): TestClient ходит через СВОЮ сессию БД
+# (get_db создаёт новую), значит нужен настоящий commit — а на SQLite это ждёт
+# снятия блокировки с любой другой открытой сессии с незакоммиченной записью.
+from app.core.security import hash_password
+from app.models.models import User
+from fastapi.testclient import TestClient
+from app.main import app
+
+client = TestClient(app)
+
+# 1. AD_LOGIN_ENABLED=true: верный ЛОКАЛЬНЫЙ пароль не должен пускать.
+db2 = SessionLocal()
+local_user = User(full_name="Локальный Тест AD", email="ad.local.test@medfarmu.ru",
+                   role=Role.EMPLOYEE, password_hash=hash_password("localpass1"))
+db2.add(local_user)
+db2.commit()
+_orig_ad_enabled = settings.AD_LOGIN_ENABLED
+settings.AD_LOGIN_ENABLED = True
+try:
+    resp = client.post("/api/auth/login", json={"email": local_user.email, "password": "localpass1"})
+    check("верный локальный пароль НЕ пускает при включённом AD",
+          resp.status_code == 401, resp.status_code)
+finally:
+    settings.AD_LOGIN_ENABLED = _orig_ad_enabled
+    db2.delete(local_user)
+    db2.commit()
+    db2.close()
+
+# 2. /api/auth/sso с неверным общим секретом -> 401.
+_orig_sso = settings.PROXY_SSO_ENABLED
+_orig_secret = settings.PROXY_SSO_SECRET
+settings.PROXY_SSO_ENABLED = True
+settings.PROXY_SSO_SECRET = "правильный-секрет"
+try:
+    resp = client.post("/api/auth/sso",
+                        headers={"X-Auth-Gateway": "wrong-secret", "X-Remote-User": "ivanov.i"})
+    check("SSO с неверным секретом -> 401", resp.status_code == 401, resp.status_code)
+finally:
+    settings.PROXY_SSO_ENABLED = _orig_sso
+    settings.PROXY_SSO_SECRET = _orig_secret
+
+# 3. PROXY_SSO_ENABLED=false -> 404, и каталог при этом не трогаем.
+import app.services.ad_login as ad_login_mod
+called = {"n": 0}
+
+
+def _fake_lookup(username):
+    called["n"] += 1
+    return None
+
+
+_orig_lookup = ad_login_mod.lookup_ad_user
+ad_login_mod.lookup_ad_user = _fake_lookup
+_orig_sso2 = settings.PROXY_SSO_ENABLED
+settings.PROXY_SSO_ENABLED = False
+try:
+    resp = client.post("/api/auth/sso",
+                        headers={"X-Auth-Gateway": "anything", "X-Remote-User": "ivanov.i"})
+    check("SSO выключен -> 404", resp.status_code == 404, resp.status_code)
+    check("SSO выключен -> каталог НЕ вызывался", called["n"] == 0, called["n"])
+finally:
+    settings.PROXY_SSO_ENABLED = _orig_sso2
+    ad_login_mod.lookup_ad_user = _orig_lookup
+
 # Карта ролей как её задаст IT (названия групп условные)
 cfg = Config(role_map=(
     ("director", frozenset({"Директора"})),
@@ -126,6 +192,53 @@ u2.role = Role.ADMIN
 db.flush()
 u3 = ad_get_or_create(db, probe)
 check("выданная вручную роль администратора сохраняется", u3.role == Role.ADMIN)
+
+print("=== Правка 2: пустая карта ролей не понижает существующего согласующего ===")
+existing_dir = User(full_name="Директор Существующий", email="director.existing@medfarmu.ru",
+                     role=Role.DIRECTOR, password_hash="x")
+db.add(existing_dir)
+db.flush()
+
+_orig_role_map = settings.MFO_SSO_ROLE_MAP
+settings.MFO_SSO_ROLE_MAP = ""  # IT ещё не прислали названия групп
+try:
+    ad_same = AdUser(username="director.existing", full_name="Директор Существующий",
+                      email="director.existing@medfarmu.ru", role=None, groups=frozenset())
+    updated = ad_get_or_create(db, ad_same)
+    check("пустая карта ролей: роль директора не слетела на «Сотрудник»",
+          updated.role == Role.DIRECTOR, updated.role)
+finally:
+    settings.MFO_SSO_ROLE_MAP = _orig_role_map
+
+print("=== Правка 3: учётка не задваивается, когда почта появилась позже логина ===")
+login_only = AdUser(username="pozdnyakov.p", full_name="Поздняков Пётр", email=None, groups=frozenset())
+u_first = ad_get_or_create(db, login_only)
+check("сначала учётка заводится по логину (почты в AD ещё нет)", u_first.email == "pozdnyakov.p")
+
+with_mail = AdUser(username="pozdnyakov.p", full_name="Поздняков Пётр",
+                    email="pozdnyakov.p@medfarmu.ru", groups=frozenset())
+u_second = ad_get_or_create(db, with_mail)
+check("как только появилась почта — та же учётка, не вторая", u_second.id == u_first.id)
+check("почта у учётки обновилась на настоящую", u_second.email == "pozdnyakov.p@medfarmu.ru")
+count = db.query(User).filter(User.full_name == "Поздняков Пётр").count()
+check("в базе всего одна учётка", count == 1, count)
+
+print("=== Правка 1: разбор логина/почты, спецсимволы ===")
+from app.services.ad_login import find_login, ad_password_login
+
+_orig_ldap_user = settings.LDAP_BIND_USER
+_orig_ldap_pass = settings.LDAP_BIND_PASSWORD
+try:
+    # LDAP не настроен (нет сервисной учётки) — find_login честно отдаёт None,
+    # без обращения к сети и без падения.
+    settings.LDAP_BIND_USER = ""
+    settings.LDAP_BIND_PASSWORD = ""
+    check("find_login без настроенного LDAP -> None", find_login("ivanov@medfarmu.ru") is None)
+    check("find_login на спецсимволах не падает", find_login("iv(an*ov)\\x@medfarmu.ru") is None)
+    check("ad_password_login без LDAP -> None (не 500)", ad_password_login("ivanov.i", "любой") is None)
+finally:
+    settings.LDAP_BIND_USER = _orig_ldap_user
+    settings.LDAP_BIND_PASSWORD = _orig_ldap_pass
 
 db.rollback()
 

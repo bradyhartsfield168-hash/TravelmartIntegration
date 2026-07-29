@@ -17,3 +17,5 @@ openpyxl==3.1.5
 # Локально сейчас установлена из склонированной копии (.sso-ref).
 mfo-sso==1.0.0
 ldap3==2.9.1
+# Нужен TestClient в test_ad_login.py (starlette.testclient требует httpx)
+httpx==0.28.1
