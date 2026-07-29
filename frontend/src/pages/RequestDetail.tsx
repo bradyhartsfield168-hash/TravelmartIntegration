@@ -9,7 +9,6 @@ import dayjs from 'dayjs'
 import {
   api, addFactComment, errorText, type AvailableAction, type LimitResult, type RequestDetail, type User,
 } from '../api'
-import { StageBanner, StageBackground } from '../scenes'
 
 const statusColor: Record<string, string> = {
   'В процессе': 'blue',
@@ -84,9 +83,8 @@ export default function RequestDetailPage() {
   // Кто вошёл: от роли зависит, что показывать (Фаза 5 — права доступа)
   const me: User | null = JSON.parse(localStorage.getItem('user') ?? 'null')
   const isEmployee = me?.role === 'employee'
-  const isDirector = me?.role === 'director'
   const isOfficeManager = me?.role === 'office_manager'
-  // Директор может открыть любой этап согласования кликом по нему (окно с деталями)
+  // Любой, кто видит заявку, может открыть этап согласования кликом по нему (окно с деталями)
   const [stageView, setStageView] = useState<number | null>(null)
   const [req, setReq] = useState<RequestDetail | null>(null)
   const [actions, setActions] = useState<AvailableAction[]>([])
@@ -280,28 +278,33 @@ export default function RequestDetailPage() {
   }
   const currentIdx = req.timeline.findIndex((s) => s.state.startsWith('текущий'))
 
-  // Все сцены, кроме «отказа», тёмные — текст поверх фона делаем светлым и тёплым
-  const darkScene = req.stage !== 'rejected'
-
   return (
-    <>
-    {/* Атмосферный фон этапа: вечер → ночь → аэропорт → полёт над облаками */}
-    <div className="scene-bg" aria-hidden>
-      <StageBackground stage={req.stage} />
-    </div>
-    <Space direction="vertical" size={16}
-      className={`scene-fg${darkScene ? ' scene-dark' : ''}`} style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Space>
         <Button onClick={() => navigate('/')}>← К списку</Button>
-        <Typography.Title level={3} className="page-title" style={{ margin: 0 }}>
-          Заявка №{req.id}{req.external_id ? ` (на сайте №${req.external_id})` : ''}
-        </Typography.Title>
-        <Tag color={statusColor[req.status]} style={{ fontSize: 14 }}>{req.status}</Tag>
       </Space>
 
-      {/* Сцена этапа: путь командировки — от проверки документов до заката из самолёта */}
-      <div className="stage-banner" aria-hidden>
-        <StageBanner stage={req.stage} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
+        <Typography.Title level={4} className="page-title" style={{ margin: 0 }}>
+          Заявка №{req.id}{req.external_id ? ` (на сайте №${req.external_id})` : ''} — {req.employee_name}
+        </Typography.Title>
+        <Tag color={statusColor[req.status]}>{req.status}</Tag>
+        <div style={{ marginLeft: 'auto' }}>
+          <Space wrap>
+            {!isEmployee && <Button onClick={openNotify}>Получатели писем</Button>}
+            {req.stage === 'office_manager' && (
+              <Button href={TRAVELMART_URL} target="_blank" rel="noopener noreferrer">
+                Перейти в TravelMart ↗
+              </Button>
+            )}
+            {actions.map((a) => (
+              <Button key={a.action} type="primary" danger={dangerActions.has(a.action)}
+                onClick={() => { setModal(a); setComment('') }}>
+                {a.title}
+              </Button>
+            ))}
+          </Space>
+        </div>
       </div>
 
       {req.returned_by_director && req.status === 'В процессе' && (
@@ -320,245 +323,230 @@ export default function RequestDetailPage() {
           description="Документ «Командировка» создан в 1С:ЗУП и автоматически появился в СБИС. Осталось подписать его в СБИС — это финальный шаг процесса." />
       )}
 
-      <Card title="Ход согласования"
-        extra={!isEmployee && <Button size="small" onClick={openNotify}>Получатели писем</Button>}>
-        {isDirector && (
-          <Typography.Paragraph type="secondary" style={{ marginTop: 0, fontSize: 12 }}>
-            Нажмите на любой этап, чтобы посмотреть его детали.
-          </Typography.Paragraph>
-        )}
-        <Steps
-          current={currentIdx === -1 ? req.timeline.length : currentIdx}
-          onChange={isDirector ? (idx) => setStageView(idx) : undefined}
-          items={req.timeline.map((s) => ({
-            title: s.stage_title,
-            status: stepStatus(s.state),
-            description: (
-              <>
-                <div>{s.state}</div>
-                {s.user_name && <div>{s.user_name}</div>}
-                {s.decided_at && <div>{dayjs(s.decided_at).format('DD.MM.YYYY HH:mm')}</div>}
-                {s.comment && <Typography.Text type="secondary">«{s.comment}»</Typography.Text>}
-              </>
-            ),
-          }))}
-        />
-      </Card>
+      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <div style={{ flex: '2 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <Card title="Данные заявки">
+            <Descriptions column={2} size="small" colon={false}>
+              <Descriptions.Item label="Сотрудник">{req.employee_name}</Descriptions.Item>
+              <Descriptions.Item label="Почта / телефон">
+                {req.employee_email ?? '—'} / {req.employee_phone ?? '—'}
+              </Descriptions.Item>
+              <Descriptions.Item label="Куда">{req.destination_country}, {req.destination_city}</Descriptions.Item>
+              <Descriptions.Item label="Даты">
+                {dayjs(req.date_start).format('DD.MM.YYYY')} — {dayjs(req.date_end).format('DD.MM.YYYY')}
+              </Descriptions.Item>
+              <Descriptions.Item label="Цель поездки">{req.purpose ?? '—'}</Descriptions.Item>
+              <Descriptions.Item label="Состав поездки">{req.trip_composition ?? '—'}</Descriptions.Item>
+              <Descriptions.Item label="Транспорт">
+                {req.transport_type ?? '—'}{req.transport_class ? `, ${req.transport_class}` : ''}
+                {req.transport_cost ? ` — ${req.transport_cost.toLocaleString('ru-RU')} ₽` : ''}
+              </Descriptions.Item>
+              <Descriptions.Item label="Проживание">
+                {req.accommodation_cost ? `${req.accommodation_cost.toLocaleString('ru-RU')} ₽/сутки` : '—'}
+              </Descriptions.Item>
+              <Descriptions.Item label="Бюджет">{req.budget ?? '—'}</Descriptions.Item>
+              <Descriptions.Item label="За счёт средств">{req.payer ?? '—'}</Descriptions.Item>
+              <Descriptions.Item label="Руководитель отдела (согласует)" span={2}>
+                {req.dept_head_name ?? 'не определён — заявку согласует сразу генеральный директор'}
+              </Descriptions.Item>
+              <Descriptions.Item label="Маршрут и услуги" span={2}>{req.route_info ?? '—'}</Descriptions.Item>
+              <Descriptions.Item label="Создана">{dayjs(req.created_at).format('DD.MM.YYYY HH:mm')}</Descriptions.Item>
+              <Descriptions.Item label="Обновлена">{dayjs(req.updated_at).format('DD.MM.YYYY HH:mm')}</Descriptions.Item>
+            </Descriptions>
+          </Card>
 
-      {(actions.length > 0 || req.stage === 'office_manager') && (
-        <Card title={`Действия на этапе «${req.stage_title}»`}>
-          {req.stage === 'office_manager' && (
-            <Alert type="info" showIcon style={{ marginBottom: 12 }}
-              message="Как оформить командировку"
-              description={'1) Нажмите «Перейти в TravelMart» и оформите заказ на сайте. '
-                + '2) Заполните форму «Оформление командировки» ниже и приложите PDF-билеты — '
-                + 'портал сам сформирует «Титул», отправит билеты сотруднику и создаст командировку в 1С.'} />
+          {req.limit_result && (
+            <Card title="Проверка лимитов">
+              <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                {req.over_limit_comment && (
+                  <Alert type="warning" showIcon message="Комментарий сотрудника к превышению"
+                    description={`«${req.over_limit_comment}»`} />
+                )}
+                <LimitResultView lr={req.limit_result} />
+              </Space>
+            </Card>
           )}
-          <Space wrap>
-            {req.stage === 'office_manager' && (
-              <Button href={TRAVELMART_URL} target="_blank" rel="noopener noreferrer">
-                Перейти в TravelMart ↗
-              </Button>
-            )}
-            {actions.map((a) => (
-              <Button key={a.action} type="primary" danger={dangerActions.has(a.action)}
-                onClick={() => { setModal(a); setComment('') }}>
-                {a.title}
-              </Button>
-            ))}
-          </Space>
-        </Card>
-      )}
 
-      {officeStage && (
-        <Card title="Оформление командировки">
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <Typography.Text>
-              Введите данные оформления с сайта TravelMart и приложите PDF-билеты. После нажатия
-              кнопки портал сформирует «Титул», отправит билеты сотруднику, письмо в бухгалтерию
-              и создаст командировку в 1С:ЗУП — заявка перейдёт в статус «На подписании в СБИС».
-            </Typography.Text>
-            <Space wrap align="start">
-              <div>
-                <div><Typography.Text type="secondary">Даты выбытия / прибытия</Typography.Text></div>
-                <DatePicker.RangePicker
-                  format="DD.MM.YYYY"
-                  value={finDates ?? [dayjs(req.date_start), dayjs(req.date_end)]}
-                  onChange={(v) => setFinDates(v && v[0] && v[1] ? [v[0], v[1]] : null)}
-                />
-              </div>
-              <div>
-                <div><Typography.Text type="secondary">Город назначения</Typography.Text></div>
-                <Input style={{ width: 220 }}
-                  value={finCity ?? req.destination_city}
-                  onChange={(e) => setFinCity(e.target.value)} />
-              </div>
-              <div>
-                <div><Typography.Text type="secondary">№ командировки</Typography.Text></div>
-                <Input style={{ width: 160 }} value={finTripNumber} placeholder="напр. 7001234"
-                  onChange={(e) => setFinTripNumber(e.target.value)} />
-              </div>
-              <div>
-                <div><Typography.Text type="secondary">Стоимость, ₽</Typography.Text></div>
-                <InputNumber style={{ width: 160 }} min={0} value={finCost ?? undefined}
-                  onChange={(v) => setFinCost(typeof v === 'number' ? v : null)} />
-              </div>
-            </Space>
-            <Space wrap>
-              <Upload beforeUpload={(f) => { setFinTicket1(f); return false }}
-                onRemove={() => setFinTicket1(null)}
-                fileList={finTicket1 ? [{ uid: '1', name: finTicket1.name }] : []}
-                maxCount={1} accept=".pdf">
-                <Button icon={<UploadOutlined />}>Билет 1 (PDF)</Button>
-              </Upload>
-              <Upload beforeUpload={(f) => { setFinTicket2(f); return false }}
-                onRemove={() => setFinTicket2(null)}
-                fileList={finTicket2 ? [{ uid: '2', name: finTicket2.name }] : []}
-                maxCount={1} accept=".pdf">
-                <Button icon={<UploadOutlined />}>Билет 2 (PDF)</Button>
-              </Upload>
-            </Space>
-            <Button type="primary" loading={finBusy} onClick={doFinalize}>
-              Оформлено и финализировать
-            </Button>
-          </Space>
-        </Card>
-      )}
+          {req.booking_fact && (
+            <Card title="Фактические данные брони">
+              <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                <Typography.Text type="secondary">
+                  Получено: {dayjs(req.booking_fact.received_at).format('DD.MM.YYYY HH:mm')}
+                </Typography.Text>
+                {factRows.length > 0 && (
+                  <Table rowKey="item" dataSource={factRows} size="small" pagination={false}
+                    columns={[
+                      { title: 'Показатель', dataIndex: 'item' },
+                      { title: 'План', dataIndex: 'plan', width: 200 },
+                      { title: 'Факт', dataIndex: 'fact', width: 200 },
+                    ]} />
+                )}
+                <Typography.Text strong>Пересчёт лимитов по фактическим данным</Typography.Text>
+                <LimitResultView lr={req.booking_fact.limit_result} />
+                {req.fact_over_limit_comment && (
+                  <Typography.Text>Пояснение по превышению: «{req.fact_over_limit_comment}»</Typography.Text>
+                )}
+                {req.needs_fact_explanation && (
+                  <Alert type="error" showIcon
+                    message="Заявка остановлена: требуется пояснение сотрудника, почему превышены лимиты" />
+                )}
+                {req.needs_fact_explanation && canExplainFact && (
+                  <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                    <Input.TextArea rows={3} value={factComment}
+                      onChange={(e) => setFactComment(e.target.value)}
+                      placeholder="Поясните причину превышения..." />
+                    <Button type="primary" loading={factSaving} onClick={doFactComment}>
+                      Отправить пояснение
+                    </Button>
+                  </Space>
+                )}
+              </Space>
+            </Card>
+          )}
 
-      <Card title="Данные заявки">
-        <Descriptions bordered column={2} size="small">
-          <Descriptions.Item label="Сотрудник">{req.employee_name}</Descriptions.Item>
-          <Descriptions.Item label="Почта / телефон">
-            {req.employee_email ?? '—'} / {req.employee_phone ?? '—'}
-          </Descriptions.Item>
-          <Descriptions.Item label="Куда">{req.destination_country}, {req.destination_city}</Descriptions.Item>
-          <Descriptions.Item label="Даты">
-            {dayjs(req.date_start).format('DD.MM.YYYY')} — {dayjs(req.date_end).format('DD.MM.YYYY')}
-          </Descriptions.Item>
-          <Descriptions.Item label="Цель поездки">{req.purpose ?? '—'}</Descriptions.Item>
-          <Descriptions.Item label="Состав поездки">{req.trip_composition ?? '—'}</Descriptions.Item>
-          <Descriptions.Item label="Транспорт">
-            {req.transport_type ?? '—'}{req.transport_class ? `, ${req.transport_class}` : ''}
-            {req.transport_cost ? ` — ${req.transport_cost.toLocaleString('ru-RU')} ₽` : ''}
-          </Descriptions.Item>
-          <Descriptions.Item label="Проживание">
-            {req.accommodation_cost ? `${req.accommodation_cost.toLocaleString('ru-RU')} ₽/сутки` : '—'}
-          </Descriptions.Item>
-          <Descriptions.Item label="Бюджет">{req.budget ?? '—'}</Descriptions.Item>
-          <Descriptions.Item label="За счёт средств">{req.payer ?? '—'}</Descriptions.Item>
-          <Descriptions.Item label="Руководитель отдела (согласует)" span={2}>
-            {req.dept_head_name ?? 'не определён — заявку согласует сразу генеральный директор'}
-          </Descriptions.Item>
-          <Descriptions.Item label="Маршрут и услуги" span={2}>{req.route_info ?? '—'}</Descriptions.Item>
-          <Descriptions.Item label="Создана">{dayjs(req.created_at).format('DD.MM.YYYY HH:mm')}</Descriptions.Item>
-          <Descriptions.Item label="Обновлена">{dayjs(req.updated_at).format('DD.MM.YYYY HH:mm')}</Descriptions.Item>
-        </Descriptions>
-      </Card>
-
-      {req.limit_result && (
-        <Card title="Проверка лимитов">
-          <Space direction="vertical" size={10} style={{ width: '100%' }}>
-            {req.over_limit_comment && (
-              <Alert type="warning" showIcon message="Комментарий сотрудника к превышению"
-                description={`«${req.over_limit_comment}»`} />
-            )}
-            <LimitResultView lr={req.limit_result} />
-          </Space>
-        </Card>
-      )}
-
-      {req.booking_fact && (
-        <Card title="Фактические данные брони">
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <Typography.Text type="secondary">
-              Получено: {dayjs(req.booking_fact.received_at).format('DD.MM.YYYY HH:mm')}
-            </Typography.Text>
-            {factRows.length > 0 && (
-              <Table rowKey="item" dataSource={factRows} size="small" pagination={false}
-                columns={[
-                  { title: 'Показатель', dataIndex: 'item' },
-                  { title: 'План', dataIndex: 'plan', width: 200 },
-                  { title: 'Факт', dataIndex: 'fact', width: 200 },
-                ]} />
-            )}
-            <Typography.Text strong>Пересчёт лимитов по фактическим данным</Typography.Text>
-            <LimitResultView lr={req.booking_fact.limit_result} />
-            {req.fact_over_limit_comment && (
-              <Typography.Text>Пояснение по превышению: «{req.fact_over_limit_comment}»</Typography.Text>
-            )}
-            {req.needs_fact_explanation && (
-              <Alert type="error" showIcon
-                message="Заявка остановлена: требуется пояснение сотрудника, почему превышены лимиты" />
-            )}
-            {req.needs_fact_explanation && canExplainFact && (
-              <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                <Input.TextArea rows={3} value={factComment}
-                  onChange={(e) => setFactComment(e.target.value)}
-                  placeholder="Поясните причину превышения..." />
-                <Button type="primary" loading={factSaving} onClick={doFactComment}>
-                  Отправить пояснение
+          {officeStage && (
+            <Card title="Оформление командировки">
+              <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                <Alert type="info" showIcon
+                  message="Как оформить командировку"
+                  description={'1) Нажмите «Перейти в TravelMart» и оформите заказ на сайте. '
+                    + '2) Заполните форму ниже и приложите PDF-билеты — '
+                    + 'портал сам сформирует «Титул», отправит билеты сотруднику и создаст командировку в 1С.'} />
+                <Typography.Text>
+                  Введите данные оформления с сайта TravelMart и приложите PDF-билеты. После нажатия
+                  кнопки портал сформирует «Титул», отправит билеты сотруднику, письмо в бухгалтерию
+                  и создаст командировку в 1С:ЗУП — заявка перейдёт в статус «На подписании в СБИС».
+                </Typography.Text>
+                <Space wrap align="start">
+                  <div>
+                    <div><Typography.Text type="secondary">Даты выбытия / прибытия</Typography.Text></div>
+                    <DatePicker.RangePicker
+                      format="DD.MM.YYYY"
+                      value={finDates ?? [dayjs(req.date_start), dayjs(req.date_end)]}
+                      onChange={(v) => setFinDates(v && v[0] && v[1] ? [v[0], v[1]] : null)}
+                    />
+                  </div>
+                  <div>
+                    <div><Typography.Text type="secondary">Город назначения</Typography.Text></div>
+                    <Input style={{ width: 220 }}
+                      value={finCity ?? req.destination_city}
+                      onChange={(e) => setFinCity(e.target.value)} />
+                  </div>
+                  <div>
+                    <div><Typography.Text type="secondary">№ командировки</Typography.Text></div>
+                    <Input style={{ width: 160 }} value={finTripNumber} placeholder="напр. 7001234"
+                      onChange={(e) => setFinTripNumber(e.target.value)} />
+                  </div>
+                  <div>
+                    <div><Typography.Text type="secondary">Стоимость, ₽</Typography.Text></div>
+                    <InputNumber style={{ width: 160 }} min={0} value={finCost ?? undefined}
+                      onChange={(v) => setFinCost(typeof v === 'number' ? v : null)} />
+                  </div>
+                </Space>
+                <Space wrap>
+                  <Upload beforeUpload={(f) => { setFinTicket1(f); return false }}
+                    onRemove={() => setFinTicket1(null)}
+                    fileList={finTicket1 ? [{ uid: '1', name: finTicket1.name }] : []}
+                    maxCount={1} accept=".pdf">
+                    <Button icon={<UploadOutlined />}>Билет 1 (PDF)</Button>
+                  </Upload>
+                  <Upload beforeUpload={(f) => { setFinTicket2(f); return false }}
+                    onRemove={() => setFinTicket2(null)}
+                    fileList={finTicket2 ? [{ uid: '2', name: finTicket2.name }] : []}
+                    maxCount={1} accept=".pdf">
+                    <Button icon={<UploadOutlined />}>Билет 2 (PDF)</Button>
+                  </Upload>
+                </Space>
+                <Button type="primary" loading={finBusy} onClick={doFinalize}>
+                  Оформлено и финализировать
                 </Button>
               </Space>
-            )}
-          </Space>
-        </Card>
-      )}
+            </Card>
+          )}
+        </div>
 
-      {!isEmployee && files.length > 0 && (
-        <Card title="Документы">
-          <Table<FileRow> rowKey="id" dataSource={files} size="small" pagination={false}
-            columns={[
+        <div style={{ flex: '1 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <Card title="Ход согласования">
+            <Typography.Paragraph type="secondary" style={{ marginTop: 0, fontSize: 12 }}>
+              Нажмите на любой этап, чтобы посмотреть его детали.
+            </Typography.Paragraph>
+            <Steps
+              direction="vertical"
+              size="small"
+              current={currentIdx === -1 ? req.timeline.length : currentIdx}
+              onChange={(idx) => setStageView(idx)}
+              items={req.timeline.map((s) => ({
+                title: s.stage_title,
+                status: stepStatus(s.state),
+                description: (
+                  <>
+                    <div>{s.state}</div>
+                    {s.user_name && <div>{s.user_name}</div>}
+                    {s.decided_at && <div>{dayjs(s.decided_at).format('DD.MM.YYYY HH:mm')}</div>}
+                    {s.comment && <Typography.Text type="secondary">«{s.comment}»</Typography.Text>}
+                  </>
+                ),
+              }))}
+            />
+          </Card>
+
+          {!isEmployee && files.length > 0 && (
+            <Card title="Документы">
+              <Table<FileRow> rowKey="id" dataSource={files} size="small" pagination={false}
+                columns={[
+                  {
+                    title: 'Файл', dataIndex: 'title',
+                    render: (v, f) => (
+                      <Space>
+                        {f.file_type.startsWith('pdf') ? <FilePdfOutlined /> : <FileExcelOutlined />}
+                        {v}
+                      </Space>
+                    ),
+                  },
+                  { title: 'Имя при загрузке', dataIndex: 'original_name', width: 280 },
+                  { title: 'Когда', dataIndex: 'created_at', width: 150, render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm') },
+                  {
+                    title: '', key: 'dl', width: 130,
+                    render: (_, f) => (
+                      <Button size="small" icon={<DownloadOutlined />} onClick={() => downloadFile(f)}>Скачать</Button>
+                    ),
+                  },
+                ]} />
+            </Card>
+          )}
+
+          {!isEmployee && <Tabs
+            items={[
               {
-                title: 'Файл', dataIndex: 'title',
-                render: (v, f) => (
-                  <Space>
-                    {f.file_type.startsWith('pdf') ? <FilePdfOutlined /> : <FileExcelOutlined />}
-                    {v}
-                  </Space>
+                key: 'mails',
+                label: `Письма (${mails.length})`,
+                children: (
+                  <Table<MailRow> rowKey="id" dataSource={mails} size="small" pagination={false}
+                    columns={[
+                      { title: 'Кому', dataIndex: 'to_email', width: 260 },
+                      { title: 'Тема', dataIndex: 'subject' },
+                      { title: 'Статус отправки', dataIndex: 'send_status', width: 260 },
+                      { title: 'Когда', dataIndex: 'created_at', width: 150, render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm') },
+                    ]} />
                 ),
               },
-              { title: 'Имя при загрузке', dataIndex: 'original_name', width: 280 },
-              { title: 'Когда', dataIndex: 'created_at', width: 150, render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm') },
               {
-                title: '', key: 'dl', width: 130,
-                render: (_, f) => (
-                  <Button size="small" icon={<DownloadOutlined />} onClick={() => downloadFile(f)}>Скачать</Button>
+                key: 'audit',
+                label: `Журнал действий (${audit.length})`,
+                children: (
+                  <Table<AuditRow> rowKey="id" dataSource={audit} size="small" pagination={false}
+                    columns={[
+                      { title: 'Кто', dataIndex: 'user_name', width: 220, render: (v) => v ?? '—' },
+                      { title: 'Действие', dataIndex: 'action', width: 220 },
+                      { title: 'Детали', dataIndex: 'details' },
+                      { title: 'Когда', dataIndex: 'created_at', width: 150, render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm') },
+                    ]} />
                 ),
               },
-            ]} />
-        </Card>
-      )}
-
-      {!isEmployee && <Tabs
-        items={[
-          {
-            key: 'mails',
-            label: `Письма (${mails.length})`,
-            children: (
-              <Table<MailRow> rowKey="id" dataSource={mails} size="small" pagination={false}
-                columns={[
-                  { title: 'Кому', dataIndex: 'to_email', width: 260 },
-                  { title: 'Тема', dataIndex: 'subject' },
-                  { title: 'Статус отправки', dataIndex: 'send_status', width: 260 },
-                  { title: 'Когда', dataIndex: 'created_at', width: 150, render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm') },
-                ]} />
-            ),
-          },
-          {
-            key: 'audit',
-            label: `Журнал действий (${audit.length})`,
-            children: (
-              <Table<AuditRow> rowKey="id" dataSource={audit} size="small" pagination={false}
-                columns={[
-                  { title: 'Кто', dataIndex: 'user_name', width: 220, render: (v) => v ?? '—' },
-                  { title: 'Действие', dataIndex: 'action', width: 220 },
-                  { title: 'Детали', dataIndex: 'details' },
-                  { title: 'Когда', dataIndex: 'created_at', width: 150, render: (v) => dayjs(v).format('DD.MM.YYYY HH:mm') },
-                ]} />
-            ),
-          },
-        ]}
-      />}
+            ]}
+          />}
+        </div>
+      </div>
 
       <Modal
         open={stageView !== null}
@@ -637,6 +625,5 @@ export default function RequestDetailPage() {
           placeholder={modal?.comment_required ? 'Причина отказа...' : 'Комментарий...'} />
       </Modal>
     </Space>
-    </>
   )
 }
