@@ -147,7 +147,9 @@ def resolve_dept_head(db: Session, employee: Employee) -> Employee | None:
 
 
 def resolve_traveler_email(db: Session, full_name: str) -> str | None:
-    """Почта командируемого по ФИО: каталог AD → заведённая учётка по ФИО → None."""
-    from app.integrations.active_directory import ad_lookup_email
-    return ad_lookup_email(full_name) or (
-        (u := find_user_by_name(db, full_name)) and u.email) or None
+    """Почта командируемого по ФИО: заведённая учётка по ФИО → None.
+
+    Поиск по корпоративному каталогу (раньше — через самописный AD-модуль)
+    сюда вернётся на библиотеке mfo-sso (следующие шаги работы).
+    """
+    return ((u := find_user_by_name(db, full_name)) and u.email) or None

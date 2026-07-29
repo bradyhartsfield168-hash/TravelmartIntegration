@@ -25,28 +25,10 @@ def login(data: LoginIn, db: Session = Depends(get_db)):
     email = data.email.strip().lower()
     user = db.scalar(select(User).where(User.email == email))
 
-    # 1) Обычный вход по локальному паролю (штатные учётки работают как раньше)
+    # Обычный вход по локальному паролю (штатные учётки работают как раньше).
+    # Вход через AD раньше был здесь же — самописный модуль удалён,
+    # его заменит библиотека mfo-sso на следующем шаге работы.
     if user is not None and verify_password(data.password, user.password_hash):
-        if not user.is_active:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
-        return TokenOut(access_token=create_token(user), user=_user_out(user))
-
-    # 2) Вход через Active Directory (если включён): пароль проверяет домен Windows.
-    #    Роль у новой учётки — «Сотрудник»; у существующей роль сохраняется.
-    from app.integrations.active_directory import ad_authenticate
-    ad = ad_authenticate(email, data.password)
-    if ad is not None:
-        if user is None:
-            from app.core.security import hash_password
-            import secrets
-            user = User(
-                full_name=ad["full_name"], email=email, role=Role.EMPLOYEE,
-                # локальный пароль недоступен для входа — вход только через AD
-                password_hash=hash_password(secrets.token_urlsafe(24)),
-            )
-            db.add(user)
-            db.commit()
-            db.refresh(user)
         if not user.is_active:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
         return TokenOut(access_token=create_token(user), user=_user_out(user))
