@@ -8,7 +8,7 @@ import logging
 
 from app.core.logs import setup_logging
 from app.models.db import Base, engine
-from app.api import auth, requests as requests_api, files as files_api
+from app.api import auth, requests as requests_api, files as files_api, employees as employees_api
 
 setup_logging()
 log = logging.getLogger("portal.main")
@@ -79,6 +79,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(requests_api.router)
 app.include_router(files_api.router)
+app.include_router(employees_api.router)
 
 
 # --- Фоновое авточтение почты (Путь 1): № командировки + PDF-билеты из писем TravelMart ---

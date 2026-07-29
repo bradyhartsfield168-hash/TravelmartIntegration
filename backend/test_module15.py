@@ -30,6 +30,19 @@ check("роль есть в справочнике ролей", Role.ADMIN in Ro
 check("администратор видит чужую заявку", can_view(admin, req, None, None) is True)
 check("сотрудник чужую не видит", can_view(staff, req, None, None) is False)
 
+print("=== Справочник сотрудников ===")
+from app.api.employees import list_employees
+
+rows_admin = list_employees(db=db, user=admin)
+rows_staff = list_employees(db=db, user=staff)
+check("справочник не пуст", len(rows_admin) > 0, len(rows_admin))
+check("администратор видит категорию лимитов", rows_admin[0].get("category") is not None)
+check("сотрудник категорию НЕ получает", "category" not in rows_staff[0])
+check("сотрудник видит отдел и должность",
+      "department" in rows_staff[0] and "position" in rows_staff[0])
+check("руководитель отдела подставлен хотя бы кому-то",
+      any(r.get("dept_head_name") for r in rows_admin))
+
 db.close()
 print(f"\nИтого: {ok} OK, {fail} FAIL")
 sys.exit(1 if fail else 0)
