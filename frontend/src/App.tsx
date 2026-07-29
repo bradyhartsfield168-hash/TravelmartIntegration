@@ -46,7 +46,11 @@ function Shell() {
         </Space>
       </Layout.Header>
       <Layout>
-        <Layout.Sider width={220} theme="light" style={{ borderRight: '1px solid #e4eaf4' }}>
+        {/* Меню остаётся на месте при прокрутке страницы: липнет под шапкой (56px)
+            и прокручивается само, если пунктов станет больше высоты экрана. */}
+        <Layout.Sider width={220} theme="light"
+          style={{ borderRight: '1px solid #e4eaf4', position: 'sticky', top: 56,
+                   height: 'calc(100vh - 56px)', overflowY: 'auto' }}>
           <Menu mode="inline" selectedKeys={[selected]} style={{ borderInlineEnd: 'none', paddingTop: 8 }}
                 items={menuItemsFor(user?.role).map((m) => ({ key: m.key, label: m.label }))}
                 onClick={({ key }) => navigate(key)} />

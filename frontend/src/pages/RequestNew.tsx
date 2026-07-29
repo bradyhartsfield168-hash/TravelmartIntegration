@@ -150,8 +150,10 @@ export default function RequestNew() {
       <Form<FormValues> form={form} layout="vertical" onFinish={onFinish}
         initialValues={{ destination_country: 'Россия', trip_composition: 'билеты и отель',
                          ...(isEmployee ? { employee_name: me?.full_name } : {}) }}>
+        {/* Во всех рядах формы align="bottom": поля выравниваются по нижнему краю,
+            поэтому подпись из двух строк не сдвигает соседние поля вниз. */}
         <Typography.Title level={5} style={{ marginTop: 0 }}>Кто едет</Typography.Title>
-        <Row gutter={16}>
+        <Row gutter={16} align="bottom">
           <Col span={12}>
             <Form.Item name="employee_name" label="ФИО командируемого сотрудника"
               rules={[{ required: true, min: 3, message: 'Укажите ФИО' }]}
@@ -167,7 +169,7 @@ export default function RequestNew() {
         </Row>
 
         <Typography.Title level={5}>Куда и когда</Typography.Title>
-        <Row gutter={16}>
+        <Row gutter={16} align="bottom">
           <Col span={6}>
             <Form.Item name="destination_country" label="Страна назначения" rules={[{ required: true }]}>
               <Input />
@@ -187,7 +189,7 @@ export default function RequestNew() {
             </Form.Item>
           </Col>
         </Row>
-        <Row gutter={16}>
+        <Row gutter={16} align="bottom">
           <Col span={8}>
             <Form.Item name="purpose" label="Цель поездки (пойдёт в отчёты)"
               rules={[{ required: true, message: 'Выберите цель поездки' }]}>
@@ -197,7 +199,7 @@ export default function RequestNew() {
         </Row>
 
         <Typography.Title level={5}>Что бронируем и за сколько</Typography.Title>
-        <Row gutter={16}>
+        <Row gutter={16} align="bottom">
           <Col span={8}>
             <Form.Item name="trip_composition" label="Состав поездки"
               rules={[{ required: true, message: 'Выберите состав' }]}>
@@ -213,7 +215,8 @@ export default function RequestNew() {
             </Form.Item>
           </Col>
           <Col span={8}>
-            <Form.Item name="payer" label="За счёт средств (плательщик — для документов)">
+            <Form.Item name="payer" label="За счёт средств"
+              tooltip="Организация-плательщик — нужна бухгалтерии для закрывающих документов">
               <Select allowClear placeholder="Выберите"
                 options={[{ value: 'МФД' }, { value: 'МФО' }, { value: 'ИП Бордей' }]} />
             </Form.Item>
@@ -226,7 +229,7 @@ export default function RequestNew() {
             </Form.Item>
           </Col>
         </Row>
-        <Row gutter={16}>
+        <Row gutter={16} align="bottom">
           <Col span={6}>
             <Form.Item name="transport_class" label="Класс билета">
               <Select allowClear placeholder="Класс"
@@ -246,9 +249,9 @@ export default function RequestNew() {
           </Col>
         </Row>
 
-        <Row gutter={16}>
+        <Row gutter={16} align="bottom">
           <Col span={6}>
-            <Form.Item name="external_id" label="№ командировки из TravelMart"
+            <Form.Item name="external_id" label="№ командировки"
               tooltip="Номер, который присвоил сайт TravelMart после подбора билетов">
               <Input placeholder="6822975" />
             </Form.Item>
