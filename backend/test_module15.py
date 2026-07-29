@@ -7,7 +7,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="repla
 import app.main  # noqa: F401  (миграции + сиды при импорте)
 from fastapi import HTTPException
 from app.models.db import SessionLocal
-from app.models.models import User, Request, Role, Stage
+from app.models.models import User, Request, Role, Stage, Employee
 from app.services.visibility import can_view
 
 ok = fail = 0
@@ -41,7 +41,13 @@ check("сотрудник категорию НЕ получает", "category" 
 check("сотрудник видит отдел и должность",
       "department" in rows_staff[0] and "position" in rows_staff[0])
 check("руководитель отдела подставлен хотя бы кому-то",
-      any(r.get("dept_head_name") for r in rows_admin))
+      any(r.get("approver") not in (None, "руководитель не определён", "генеральный директор")
+          for r in rows_admin))
+
+gendir_rows = [r for r in rows_admin if r.get("category") == Employee.CAT_GENDIR]
+check("у сотрудника категории «ген. директор» согласующий — «генеральный директор»",
+      bool(gendir_rows) and all(r.get("approver") == "генеральный директор" for r in gendir_rows),
+      gendir_rows)
 
 print("=== Журнал по системе ===")
 from app.api.admin import system_audit, system_notifications

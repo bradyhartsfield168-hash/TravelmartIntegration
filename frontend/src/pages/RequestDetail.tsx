@@ -376,7 +376,7 @@ export default function RequestDetailPage() {
                   <Typography.Text>Пояснение по превышению: «{req.fact_over_limit_comment}»</Typography.Text>
                 )}
                 {req.needs_fact_explanation && (
-                  <Alert type="error" showIcon
+                  <Alert type="warning" showIcon
                     message="Заявка остановлена: требуется пояснение сотрудника, почему превышены лимиты" />
                 )}
                 {req.needs_fact_explanation && canExplainFact && (
@@ -482,6 +482,7 @@ export default function RequestDetailPage() {
           {!isEmployee && files.length > 0 && (
             <Card title="Документы">
               <Table<FileRow> rowKey="id" dataSource={files} size="small" pagination={false}
+                scroll={{ x: 'max-content' }}
                 columns={[
                   {
                     title: 'Файл', dataIndex: 'title',
@@ -511,6 +512,7 @@ export default function RequestDetailPage() {
                 label: `Письма (${mails.length})`,
                 children: (
                   <Table<MailRow> rowKey="id" dataSource={mails} size="small" pagination={false}
+                    scroll={{ x: 'max-content' }}
                     columns={[
                       { title: 'Кому', dataIndex: 'to_email', width: 260 },
                       { title: 'Тема', dataIndex: 'subject' },
@@ -524,6 +526,7 @@ export default function RequestDetailPage() {
                 label: `Журнал действий (${audit.length})`,
                 children: (
                   <Table<AuditRow> rowKey="id" dataSource={audit} size="small" pagination={false}
+                    scroll={{ x: 'max-content' }}
                     columns={[
                       { title: 'Кто', dataIndex: 'user_name', width: 220, render: (v) => v ?? '—' },
                       { title: 'Действие', dataIndex: 'action', width: 220 },

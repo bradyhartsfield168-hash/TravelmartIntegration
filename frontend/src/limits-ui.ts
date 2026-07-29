@@ -12,12 +12,14 @@ export const OVERALL_TAG: Record<Overall, string> = {
   not_checked: 'Лимиты не проверяются',
 }
 
+// Правило ветки «цвет = смысл»: зелёный — только «в пределах/согласовано»,
+// янтарный (warning) — превышение лимита, красный — только отказ/ошибка.
 export const overallColor = (o: Overall): string =>
-  o === 'within' ? 'green' : o === 'exceeded' ? 'red' : o === 'insufficient' ? 'orange' : 'default'
+  o === 'within' ? 'success' : o === 'exceeded' ? 'warning' : o === 'insufficient' ? 'default' : 'default'
 
 export const LINE_TAG: Record<LineStatus, string> = {
   ok: 'в норме', exceeded: 'превышение', unknown: 'нет данных',
 }
 
 export const lineColor = (s: LineStatus): string =>
-  s === 'ok' ? 'green' : s === 'exceeded' ? 'red' : 'orange'
+  s === 'ok' ? 'success' : s === 'exceeded' ? 'warning' : 'default'

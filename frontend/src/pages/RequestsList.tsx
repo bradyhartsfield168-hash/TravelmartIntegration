@@ -1,5 +1,5 @@
 // Список заявок: плитки сводки + вкладки по роли + фильтр по отделу и поиск по ФИО
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { Button, Card, Input, Select, Space, Table, Tabs, Tag, Typography } from 'antd'
 import { Link, useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
@@ -51,7 +51,7 @@ export default function RequestsList() {
     { title: 'Статус', dataIndex: 'status', width: 200,
       render: (v: string, r: RequestItem) => (<>
         <Tag color={statusColor[v]}>{v}</Tag>
-        {r.returned_by_director && r.status === 'В процессе' && <Tag>возвращена директором</Tag>}
+        {r.returned_by_director && r.status === 'В процессе' && <Tag color="orange">возвращена директором</Tag>}
       </>) },
   ]
 
@@ -88,7 +88,14 @@ export default function RequestsList() {
         {tiles.map((t) => (
           <div key={t.key}
             className={`tile${t.tab ? ' tile-clickable' : ''}${t.tab === activeKey && t.tone === 'primary' ? ' tile-active' : ''}`}
-            onClick={() => t.tab && setActiveKey(t.tab)}>
+            onClick={() => t.tab && setActiveKey(t.tab)}
+            {...(t.tab ? {
+              role: 'button',
+              tabIndex: 0,
+              onKeyDown: (e: KeyboardEvent) => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setActiveKey(t.tab!) }
+              },
+            } : {})}>
             <div className="tile-value" style={{ color: t.tone === 'warn' && t.value > 0 ? 'var(--warn)' : undefined }}>
               {t.value}</div>
             <div className="tile-label">{t.label}</div>

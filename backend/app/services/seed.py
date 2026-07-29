@@ -23,6 +23,10 @@ STAFF = [
     ("Бордей Николай", "nikolay.bordey@medfarmu.ru", Role.DIRECTOR),
     ("Захарченко Ирина", "irina.yudina@medfarmu.ru", Role.OFFICE_MANAGER),
     ("HR-отдел", "hr@medfarmu.ru", Role.HR),
+    # Служебная учётная запись портала (не сотрудник компании), а не реальный человек.
+    # При подключении Active Directory роль администратора будет приходить из
+    # группы AD, а не заводиться здесь.
+    ("Администратор портала", "admin@medfarmu.ru", Role.ADMIN),
 ]
 
 

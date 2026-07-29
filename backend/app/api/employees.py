@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.security import get_current_user
 from app.models.db import get_db
 from app.models.models import Employee, User, Role
+from app.services.employees import resolve_dept_head
 
 router = APIRouter(prefix="/api/employees", tags=["Справочник"])
 
@@ -26,16 +27,18 @@ def list_employees(db: Session = Depends(get_db),
     employees = db.scalars(
         select(Employee).where(Employee.is_active == True)).all()  # noqa: E712
 
-    # Руководитель на отдел: собираем один раз в память, чтобы не делать
-    # отдельный запрос на каждого из ~89 сотрудников.
-    head_by_dept: dict[str, str] = {}
-    for e in employees:
-        if e.is_dept_head and e.department and e.department not in head_by_dept:
-            head_by_dept[e.department] = e.full_name
-
     show_category = user.role in CATEGORY_ROLES
     rows: list[dict] = []
     for e in sorted(employees, key=lambda x: ((x.department or "яяя"), x.full_name)):
+        # Согласующего вычисляем той же функцией, что и рабочий процесс (resolve_dept_head),
+        # а не отдельным словарём здесь — иначе правила расходятся (см. ревью).
+        head = resolve_dept_head(db, e)
+        if head is not None:
+            approver = head.full_name
+        elif e.is_dept_head or e.category == Employee.CAT_GENDIR:
+            approver = "генеральный директор"
+        else:
+            approver = "руководитель не определён"
         row = {
             "id": e.id,
             "full_name": e.full_name,
@@ -43,8 +46,7 @@ def list_employees(db: Session = Depends(get_db),
             "department": e.department,
             "organization": e.organization,
             "is_dept_head": e.is_dept_head,
-            # У самого руководителя отдела согласует сразу директор — руководителя не пишем
-            "dept_head_name": None if e.is_dept_head else head_by_dept.get(e.department or ""),
+            "approver": approver,
         }
         if show_category:
             row["category"] = e.category

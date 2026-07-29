@@ -50,6 +50,7 @@ export default function RequestNew() {
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
   const { message } = AntdApp.useApp()
+  const [form] = Form.useForm<FormValues>()
 
   const me = JSON.parse(localStorage.getItem('user') ?? 'null') as { role?: string; full_name?: string } | null
   const isEmployee = me?.role === 'employee'
@@ -146,7 +147,7 @@ export default function RequestNew() {
             <Button size="small" type="primary" onClick={openTravelmart}>Перейти в TravelMart ↗</Button>
           </Space>
         } />
-      <Form<FormValues> layout="vertical" onFinish={onFinish}
+      <Form<FormValues> form={form} layout="vertical" onFinish={onFinish}
         initialValues={{ destination_country: 'Россия', trip_composition: 'билеты и отель',
                          ...(isEmployee ? { employee_name: me?.full_name } : {}) }}>
         <Typography.Title level={5} style={{ marginTop: 0 }}>Кто едет</Typography.Title>
@@ -200,7 +201,14 @@ export default function RequestNew() {
           <Col span={8}>
             <Form.Item name="trip_composition" label="Состав поездки"
               rules={[{ required: true, message: 'Выберите состав' }]}>
-              <Select onChange={(v) => setComposition(v)} options={[
+              <Select onChange={(v) => {
+                setComposition(v)
+                // Гасим поля неиспользуемого раздела — иначе прежние значения
+                // всё равно уходят на сервер и портят проверку лимитов
+                form.setFieldsValue(v === 'только отель'
+                  ? { transport_type: undefined, transport_class: undefined, transport_cost: undefined }
+                  : v === 'только билеты' ? { accommodation_cost: undefined } : {})
+              }} options={[
                 { value: 'только билеты' }, { value: 'только отель' }, { value: 'билеты и отель' }]} />
             </Form.Item>
           </Col>
@@ -213,7 +221,7 @@ export default function RequestNew() {
           <Col span={8}>
             <Form.Item name="transport_type" label="Транспорт">
               <Select allowClear placeholder="Вид" disabled={noTickets}
-                onChange={(v) => setTransportType(v)}
+                onChange={(v) => { setTransportType(v); form.setFieldsValue({ transport_class: undefined }) }}
                 options={[{ value: 'авиа' }, { value: 'ж/д' }, { value: 'нет' }]} />
             </Form.Item>
           </Col>
@@ -297,8 +305,8 @@ export default function RequestNew() {
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
           <Alert
             type={preview.overall === 'within' ? 'success'
-                : preview.overall === 'exceeded' ? 'error'
-                : preview.overall === 'insufficient' ? 'warning' : 'info'}
+                : preview.overall === 'exceeded' ? 'warning'
+                : preview.overall === 'insufficient' ? 'info' : 'info'}
             showIcon
             style={{ marginBottom: 12 }}
             message={preview.overall_title ?? OVERALL_TAG[preview.overall]}

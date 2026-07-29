@@ -10,7 +10,7 @@ interface EmployeeRow {
   department: string | null
   organization: string | null
   is_dept_head: boolean
-  dept_head_name: string | null
+  approver: string
   category?: string
   category_title?: string
 }
@@ -41,7 +41,7 @@ export default function EmployeesPage() {
 
   // Колонку категории показываем, только если сервер её прислал (право проверено там же)
   const showCategory = rows.some((r) => r.category !== undefined)
-  const noHead = filtered.filter((r) => !r.is_dept_head && !r.dept_head_name).length
+  const noHead = filtered.filter((r) => r.approver === 'руководитель не определён').length
 
   const columns = [
     { title: 'ФИО', dataIndex: 'full_name',
@@ -50,12 +50,10 @@ export default function EmployeesPage() {
     { title: 'Отдел', dataIndex: 'department', width: 200, render: (v: string | null) => v ?? '—' },
     { title: 'Должность', dataIndex: 'position', render: (v: string | null) => v ?? '—' },
     { title: 'Организация', dataIndex: 'organization', width: 110, render: (v: string | null) => v ?? '—' },
-    { title: 'Согласует командировку', dataIndex: 'dept_head_name', width: 240,
-      render: (v: string | null, r: EmployeeRow) => v
-        ? v
-        : <Typography.Text type="warning">
-            {r.is_dept_head ? 'генеральный директор' : 'руководитель не определён'}
-          </Typography.Text> },
+    { title: 'Согласует командировку', dataIndex: 'approver', width: 240,
+      render: (v: string) => v === 'руководитель не определён'
+        ? <Typography.Text type="warning">{v}</Typography.Text>
+        : v },
     ...(showCategory ? [{ title: 'Категория лимитов', dataIndex: 'category_title', width: 220,
       render: (v: string | undefined) => v ?? '—' }] : []),
   ]
