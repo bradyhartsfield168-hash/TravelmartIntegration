@@ -15,30 +15,38 @@ createRoot(document.getElementById('root')!).render(
     <ConfigProvider
       locale={ruRU}
       theme={{
-        // Фирменная тема: СИНИЙ / КРАСНЫЙ / БЕЛЫЙ, умеренный футуризм
+        // Анимации Ant Design включены. Прежде они глушились (motion: false):
+        // на удалённом рабочем столе (RDP) всплывающие уведомления размывались.
+        // Запрет снят владельцем 2026-07-29. Если на RDP вернётся «мыло» —
+        // глушить точечно только уведомления, а не всю тему.
+        // Деловая тема: цвет = смысл. Синий — действия, зелёный — завершено,
+        // янтарный — превышение лимита, красный — только ошибки и отказы.
         token: {
           colorPrimary: '#1e56c8',
           colorInfo: '#1e56c8',
           colorLink: '#1e56c8',
+          colorSuccess: '#1a7f43',
+          colorWarning: '#96610a',
           colorError: '#e03a4e',
-          // Встроенные анимации Ant Design выключены: на удалённом рабочем столе
-          // они оставляли текст всплывающих уведомлений размытым. Плавность даём
-          // своими CSS-переходами (index.css).
-          motion: false,
-          borderRadius: 10,
-          colorBgLayout: '#f4f6fb',
-          fontFamily:
-            "'Inter', -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+          borderRadius: 6,
+          colorBgLayout: '#f6f8fc',
+          fontFamily: "-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+          fontSize: 14,
           colorText: '#17233a',
-          colorTextSecondary: '#5b6b7f',
+          colorTextSecondary: '#64748b',
+          colorBorderSecondary: '#e4eaf4',
         },
         components: {
-          Layout: { headerBg: '#ffffff', headerHeight: 64, headerPadding: '0 32px' },
-          Card: { borderRadiusLG: 12, headerFontSize: 15 },
-          Table: { headerBg: '#f7f9fc', headerColor: '#3c4b60', rowHoverBg: '#f0f5fc' },
-          Button: { controlHeight: 36, fontWeight: 500 },
-          Steps: { iconSize: 28 },
-          Tag: { borderRadiusSM: 6 },
+          Layout: { headerBg: '#ffffff', headerHeight: 56, headerPadding: '0 20px',
+                    siderBg: '#ffffff', bodyBg: '#f6f8fc' },
+          Menu: { itemHeight: 38, itemSelectedBg: '#e8efff', itemSelectedColor: '#1e56c8',
+                  itemMarginInline: 8, iconSize: 15 },
+          Card: { borderRadiusLG: 8, headerFontSize: 14, paddingLG: 16 },
+          Table: { headerBg: '#f8fafd', headerColor: '#475569', rowHoverBg: '#f3f7ff',
+                   cellPaddingBlockSM: 8, borderColor: '#eef2f8' },
+          Button: { controlHeight: 34, fontWeight: 500 },
+          Tag: { borderRadiusSM: 10 },
+          Steps: { iconSize: 22 },
         },
       }}
     >

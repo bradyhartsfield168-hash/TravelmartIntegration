@@ -33,7 +33,7 @@ export default function LoginPage() {
     <div className="login-bg">
       <Card className="login-card">
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
-          <div className="brand-badge" style={{ width: 52, height: 52, fontSize: 26 }}><span>✈</span></div>
+          <div className="brand-badge" style={{ width: 44, height: 44, fontSize: 22, margin: '0 auto' }}><span>✈</span></div>
           <Typography.Title level={4} style={{ margin: 0 }}>Командировки</Typography.Title>
           <Typography.Text type="secondary">корпоративный сервис согласования</Typography.Text>
         </div>
