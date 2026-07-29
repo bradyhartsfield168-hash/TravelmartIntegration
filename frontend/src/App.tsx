@@ -1,14 +1,18 @@
-// Рамка приложения: шапка с пользователем, страницы, защита «только для вошедших».
-import { BrowserRouter, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
-import { Button, Layout, Space, Tag, Typography } from 'antd'
+// Рамка приложения: узкая шапка, боковое меню, страницы, защита «только для вошедших».
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { Button, Layout, Menu, Space, Tag, Typography } from 'antd'
 import LoginPage from './pages/LoginPage'
 import RequestsList from './pages/RequestsList'
 import RequestNew from './pages/RequestNew'
 import RequestDetailPage from './pages/RequestDetail'
+import EmployeesPage from './pages/EmployeesPage'
+import JournalPage from './pages/JournalPage'
+import { menuItemsFor } from './menu'
 import type { User } from './api'
 
 function Shell() {
   const navigate = useNavigate()
+  const location = useLocation()
   const token = localStorage.getItem('token')
   const user: User | null = JSON.parse(localStorage.getItem('user') ?? 'null')
 
@@ -20,22 +24,18 @@ function Shell() {
     navigate('/login')
   }
 
+  // Подсветка пункта меню: карточка заявки и создание относятся к разделу «Заявки»
+  const selected = location.pathname.startsWith('/requests') ? '/' : location.pathname
+
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Layout.Header className="app-header"
-        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Space size={12} className="brand-wrap" style={{ cursor: 'pointer' }} onClick={() => navigate('/')}>
+      <Layout.Header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                              borderBottom: '1px solid #e4eaf4', position: 'sticky', top: 0, zIndex: 100 }}>
+        <Space size={10} style={{ cursor: 'pointer' }} onClick={() => navigate('/')}>
           <div className="brand-badge"><span>✈</span></div>
-          <div style={{ lineHeight: 1.2 }}>
-            <Typography.Text strong style={{ fontSize: 16, display: 'block' }}>
-              Командировки
-            </Typography.Text>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              сервис согласования · МФО
-            </Typography.Text>
-          </div>
+          <Typography.Text strong style={{ fontSize: 15 }}>Командировки</Typography.Text>
         </Space>
-        <Space size={12}>
+        <Space size={10}>
           {user && (
             <>
               <Typography.Text strong>{user.full_name}</Typography.Text>
@@ -45,9 +45,16 @@ function Shell() {
           <Button size="small" onClick={logout}>Выйти</Button>
         </Space>
       </Layout.Header>
-      <Layout.Content style={{ padding: 24, maxWidth: 1280, width: '100%', margin: '0 auto' }}>
-        <Outlet />
-      </Layout.Content>
+      <Layout>
+        <Layout.Sider width={220} theme="light" style={{ borderRight: '1px solid #e4eaf4' }}>
+          <Menu mode="inline" selectedKeys={[selected]} style={{ borderInlineEnd: 'none', paddingTop: 8 }}
+                items={menuItemsFor(user?.role).map((m) => ({ key: m.key, label: m.label }))}
+                onClick={({ key }) => navigate(key)} />
+        </Layout.Sider>
+        <Layout.Content style={{ padding: 20, maxWidth: 1440, width: '100%' }}>
+          <Outlet />
+        </Layout.Content>
+      </Layout>
     </Layout>
   )
 }
@@ -61,6 +68,8 @@ export default function App() {
           <Route path="/" element={<RequestsList />} />
           <Route path="/requests/new" element={<RequestNew />} />
           <Route path="/requests/:id" element={<RequestDetailPage />} />
+          <Route path="/employees" element={<EmployeesPage />} />
+          <Route path="/journal" element={<JournalPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
