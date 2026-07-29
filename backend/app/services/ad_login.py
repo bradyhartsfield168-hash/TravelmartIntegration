@@ -33,12 +33,20 @@ def sso_config() -> Config:
     raw = (settings.MFO_SSO_ROLE_MAP or "").strip()
     if raw:
         try:
-            for role, groups in json.loads(raw).items():
-                if isinstance(groups, str):
-                    groups = [groups]
-                role_map.append((role, frozenset(str(g).strip() for g in groups if str(g).strip())))
-        except (ValueError, AttributeError) as exc:
+            data = json.loads(raw)
+        except (ValueError, TypeError) as exc:
             log.error("MFO_SSO_ROLE_MAP: не разобрал JSON (%s) — роли из групп не работают", exc)
+            data = {}
+        if not isinstance(data, dict):
+            log.error("MFO_SSO_ROLE_MAP: ожидается объект {\"роль\": [\"группа\", ...]}, получено %r — роли из групп не работают", data)
+            data = {}
+        for role, groups in data.items():
+            if isinstance(groups, str):
+                groups = [groups]
+            if not isinstance(groups, list):
+                log.error("MFO_SSO_ROLE_MAP: у роли %r ожидается список групп, получено %r — роль пропущена", role, groups)
+                continue
+            role_map.append((role, frozenset(str(g).strip() for g in groups if str(g).strip())))
     return Config(
         sso_enabled=settings.PROXY_SSO_ENABLED,
         gateway_secret=settings.PROXY_SSO_SECRET,
