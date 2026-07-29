@@ -122,3 +122,35 @@ def email_key(ad: AdUser) -> str:
     не увидит чужого и не получит писем «в никуда» (см. has_real_email).
     """
     return (ad.email or "").strip().lower() or normalize_login(ad.username)
+
+
+def ad_get_or_create(db, ad: AdUser):
+    """Учётная запись портала по данным из AD: завести или обновить.
+
+    Роль пересчитывается на каждом входе — убрали из группы AD, права уходят.
+    Исключение: роль «Администратор», выданную вручную (set_role.py), вход не
+    понижает — иначе администратор портала, которого нет в группе AD, потерял бы
+    доступ к журналу при первом же входе.
+    """
+    import secrets
+    from sqlalchemy import select
+    from app.core.security import hash_password
+    from app.models.models import User
+
+    key = email_key(ad)
+    user = db.scalar(select(User).where(User.email == key))
+    role = portal_role_for(ad, db)
+    if user is None:
+        user = User(
+            full_name=ad.full_name or key, email=key, role=role,
+            # локального пароля нет: вход только через домен
+            password_hash=hash_password(secrets.token_urlsafe(24)),
+        )
+        db.add(user)
+    else:
+        if ad.full_name:
+            user.full_name = ad.full_name
+        if user.role != Role.ADMIN:
+            user.role = role
+    db.flush()
+    return user

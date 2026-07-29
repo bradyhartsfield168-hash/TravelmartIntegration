@@ -108,6 +108,27 @@ check("нет почты → ключом логин", email_key(nomail) == "pet
 check("логин не считается почтой", has_real_email("petrov.p") is False)
 check("адрес считается почтой", has_real_email("ivanov@medfarmu.ru") is True)
 
+print("=== Учётная запись из AD ===")
+from app.services.ad_login import ad_get_or_create
+from app.models.models import User
+
+probe = AdUser(username="testuser.ad", full_name="Тестовый Пользователь AD",
+               email="testuser.ad@medfarmu.ru", groups=frozenset())
+u1 = ad_get_or_create(db, probe)
+check("учётка заводится сама", u1.id is not None and u1.email == "testuser.ad@medfarmu.ru")
+check("роль по умолчанию — сотрудник", u1.role == Role.EMPLOYEE)
+
+u2 = ad_get_or_create(db, probe)
+check("повторный вход не плодит учётки", u2.id == u1.id)
+
+# Роль администратора выдана вручную — вход из AD её не понижает
+u2.role = Role.ADMIN
+db.flush()
+u3 = ad_get_or_create(db, probe)
+check("выданная вручную роль администратора сохраняется", u3.role == Role.ADMIN)
+
+db.rollback()
+
 db.close()
 print(f"\nИтого: {ok} OK, {fail} FAIL")
 sys.exit(1 if fail else 0)
