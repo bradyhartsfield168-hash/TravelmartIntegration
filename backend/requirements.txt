@@ -10,4 +10,10 @@ python-multipart==0.0.20
 # Фаза 2 — документы
 pdfplumber==0.11.10
 openpyxl==3.1.5
-ldap3
+# Вход через Active Directory — внутренняя библиотека контура MFO.
+# На сервере ставится по deploy-token (GitLab → Settings → Repository → Deploy tokens,
+# право read_repository). ТОКЕН В ЭТОТ ФАЙЛ НЕ ВПИСЫВАТЬ — передавать при установке:
+#   pip install "mfo-sso @ git+https://<user>:<token>@git.mfo.local/mfo/company-projects/mfo-sso.git@v1.0.0"
+# Локально сейчас установлена из склонированной копии (.sso-ref).
+mfo-sso==1.0.0
+ldap3==2.9.1

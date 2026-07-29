@@ -47,19 +47,24 @@ class Settings(BaseSettings):
     # Кто утверждает расчёт командировки в 1С (поле «Расчет утвердил» документа).
     ONEC_APPROVER: str = "Курбатова Оксана"
 
-    # --- Вход через Active Directory (домен mfo.local, Фаза 5) ---
-    # При AD_ENABLED=true: если пароль не подошёл к локальной учётке, портал проверяет
-    # его в домене Windows (LDAP bind) и при успехе заводит пользователя автоматически
-    # с ролью «Сотрудник». Адрес сервера дать должен IT (обычно ldap://mfo.local).
-    AD_ENABLED: bool = False
-    AD_SERVER: str = "ldap://mfo.local"
-    AD_DOMAIN: str = "mfo.local"
-    AD_TIMEOUT: int = 5
-
-    # Сервисная учётка для ПОИСКА почты сотрудника по ФИО в каталоге AD (модуль 3).
-    # Пусто = поиск выключен (почта берётся только из заведённых учёток). Даёт IT.
-    AD_LOOKUP_USER: str = ""
-    AD_LOOKUP_PASSWORD: str = ""
+    # --- Вход через Active Directory (библиотека mfo-sso) ---
+    # AD_LOGIN_ENABLED=false — портал работает на локальных паролях, как раньше.
+    # При true локальные пароли не действуют вообще: вход только через домен.
+    # Включать ТОЛЬКО после успешной проверки `python check_ad.py <логин> <пароль>`,
+    # иначе в портал не сможет войти никто.
+    AD_LOGIN_ENABLED: bool = False
+    LDAP_URL: str = "ldap://192.168.1.249"
+    LDAP_BASE_DN: str = "DC=mfo,DC=local"
+    LDAP_BIND_USER: str = ""       # сервисная учётка на чтение каталога — от IT
+    LDAP_BIND_PASSWORD: str = ""
+    LDAP_UPN_SUFFIX: str = ""      # пусто — выведется из LDAP_BASE_DN (mfo.local)
+    # Соответствие «группа AD → роль портала», JSON. Названия групп — от IT.
+    # Пример: {"director": ["Директора"], "hr": ["Отдел кадров"]}
+    MFO_SSO_ROLE_MAP: str = ""
+    # Путь «единый вход» (человек уже вошёл в Windows): включается, когда IT
+    # поставят перед порталом привратник Apache с ключом домена.
+    PROXY_SSO_ENABLED: bool = False
+    PROXY_SSO_SECRET: str = ""
 
     # --- Авточтение почты (Путь 1): № командировки и PDF-билеты из писем TravelMart ---
     # Программа сама читает ящик hr@ по IMAP, достаёт из письма-отбивки номер командировки
