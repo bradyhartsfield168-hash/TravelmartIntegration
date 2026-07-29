@@ -12,7 +12,8 @@ from app.schemas.schemas import (
 )
 from app.services.audit import log_action
 from app.services.notify import notify_stage, ROLE_EMAILS, ROLE_TITLES
-from app.services.workflow import perform_action, ALLOWED_ACTIONS, ACTION_TITLES, STAGE_ROLES
+from app.services.workflow import (perform_action, can_act, ALLOWED_ACTIONS, ACTION_TITLES,
+                                   STAGE_ROLES)
 from app.services.visibility import (
     viewer_department, request_department, can_view, annotate)
 
@@ -296,6 +297,10 @@ def available_actions(request_id: int, db: Session = Depends(get_db),
     _require_view(db, user, req)
     required_role = STAGE_ROLES.get(req.stage)
     if required_role and user.role != required_role:
+        return {"stage": req.stage, "actions": []}
+    # Руководителю чужого отдела кнопок не показываем — то же правило, что на сервере
+    # при самом действии (workflow.can_act), чтобы кнопка и результат не расходились.
+    if not can_act(db, user, req):
         return {"stage": req.stage, "actions": []}
     actions = sorted(ALLOWED_ACTIONS.get(req.stage, set()))
     return {"stage": req.stage, "actions": [

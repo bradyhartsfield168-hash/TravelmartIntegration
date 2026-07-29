@@ -53,6 +53,17 @@ ACTION_TITLES = {
 }
 
 
+def can_act(db: Session, user: User, req: Request) -> bool:
+    """Может ли вошедший принимать решение по ЭТОЙ заявке сейчас (модуль 5).
+
+    Правило то же, что у вкладки «На согласовании у меня» (visibility.in_queue):
+    руководитель отдела действует только на заявках СВОЕГО отдела, директор — на
+    своём этапе. Одна функция на кнопки и на сервер — они не разойдутся.
+    """
+    from app.services.visibility import in_queue, viewer_department, request_department
+    return in_queue(user, req, viewer_department(db, user), request_department(db, req))
+
+
 def perform_action(db: Session, req: Request, user: User, action: str,
                    comment: str | None, expected_stage: str | None) -> Request:
     """Выполняет действие на текущем этапе заявки. Все проверки — здесь."""
@@ -77,6 +88,14 @@ def perform_action(db: Session, req: Request, user: User, action: str,
         raise WorkflowError(
             f"Это действие доступно только роли «{Role.TITLES[required_role]}». "
             f"Вы вошли как «{Role.TITLES.get(user.role, user.role)}».",
+            http_status.HTTP_403_FORBIDDEN)
+
+    # Роль совпала — но руководитель отдела согласует ТОЛЬКО заявки своего отдела
+    # (модуль 5): иначе любой руководитель мог бы решать за чужой отдел.
+    if not can_act(db, user, req):
+        raise WorkflowError(
+            "Эта заявка относится к другому отделу — согласовать её может только "
+            "руководитель отдела командируемого сотрудника.",
             http_status.HTTP_403_FORBIDDEN)
 
     # Превышение лимитов по ФАКТИЧЕСКОЙ броне останавливает движение вперёд: согласовать

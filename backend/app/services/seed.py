@@ -16,8 +16,10 @@ from app.models.models import User, Role
 # Цепочка ТЗ v4.0: согласует руководитель отдела сотрудника. Пока нет AD/ручного
 # заведения всех руководителей — заводим тестовую учётку dept_head; реальных
 # руководителей отделов подключим позже (AD или создание администратором).
+# ⚠️ ФИО тестового руководителя = реальный руководитель из справочника 1С: с модуля 5
+# согласовать можно только заявки СВОЕГО отдела, а отдел определяется по ФИО.
 STAFF = [
-    ("Руководитель отдела (тест)", "dept.head@medfarmu.ru", Role.DEPT_HEAD),
+    ("Виноградов Алексей Евгеньевич", "dept.head@medfarmu.ru", Role.DEPT_HEAD),
     ("Бордей Николай", "nikolay.bordey@medfarmu.ru", Role.DIRECTOR),
     ("Захарченко Ирина", "irina.yudina@medfarmu.ru", Role.OFFICE_MANAGER),
     ("HR-отдел", "hr@medfarmu.ru", Role.HR),
@@ -36,6 +38,10 @@ def seed_users(db: Session) -> None:
                 role=role,
                 password_hash=hash_password(default_password),
             ))
+        elif exists.full_name != full_name:
+            # ФИО служебных учёток задаётся здесь: от него зависит связка с
+            # справочником 1С (отдел, лимиты). Пароль и роль не трогаем.
+            exists.full_name = full_name
     db.commit()
 
 
