@@ -1,10 +1,10 @@
-// Список заявок: вкладки по роли + фильтр по отделу и поиск по ФИО (модуль 2)
+// Список заявок: плитки сводки + вкладки по роли + фильтр по отделу и поиск по ФИО
 import { useEffect, useMemo, useState } from 'react'
 import { Button, Card, Input, Select, Space, Table, Tabs, Tag, Typography } from 'antd'
 import { Link, useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { api, type RequestItem, type User } from '../api'
-import { SceneDawnOcean } from '../scenes'
+import { summaryTiles } from '../summary'
 
 const statusColor: Record<string, string> = {
   'В процессе': 'blue', 'Завершено': 'green', 'Согласование невозможно': 'red',
@@ -18,25 +18,25 @@ export default function RequestsList() {
   const navigate = useNavigate()
   const me: User | null = JSON.parse(localStorage.getItem('user') ?? 'null')
   const role = me?.role
-  const canCreate = true  // модуль 3: создают все роли (сотрудник — за себя)
   const hasQueue = role === 'dept_head' || role === 'director'
-  const hasAll = role === 'dept_head' || role === 'hr' || role === 'office_manager'
+  const hasAll = role === 'dept_head' || role === 'hr' || role === 'office_manager' || role === 'admin'
   const allTabLabel = role === 'dept_head' ? 'Заявки отдела' : 'Все заявки'
+  const [activeKey, setActiveKey] = useState(hasQueue ? 'queue' : hasAll ? 'all' : 'mine')
 
   useEffect(() => {
     api.get<RequestItem[]>('/requests').then(({ data }) => setRows(data)).finally(() => setLoading(false))
   }, [])
 
-  // Список отделов для фильтра (из полученных заявок)
   const departments = useMemo(
     () => Array.from(new Set(rows.map((r) => r.department).filter((d): d is string => !!d))).sort(),
     [rows])
 
-  // Заявки для вкладки «Все/Заявки отдела» с учётом фильтра и поиска
   const allFiltered = useMemo(() => rows.filter((r) =>
     (!dept || r.department === dept) &&
     (!query.trim() || r.employee_name.toLowerCase().includes(query.trim().toLowerCase()))
   ), [rows, dept, query])
+
+  const tiles = useMemo(() => summaryTiles(rows, role), [rows, role])
 
   const columns = [
     { title: '№', dataIndex: 'id', width: 60 },
@@ -51,16 +51,14 @@ export default function RequestsList() {
     { title: 'Статус', dataIndex: 'status', width: 200,
       render: (v: string, r: RequestItem) => (<>
         <Tag color={statusColor[v]}>{v}</Tag>
-        {r.returned_by_director && r.status === 'В процессе' && <Tag color="orange">возвращена директором</Tag>}
+        {r.returned_by_director && r.status === 'В процессе' && <Tag>возвращена директором</Tag>}
       </>) },
   ]
 
   const renderTable = (data: RequestItem[]) => (
-    <Table<RequestItem> rowKey="id" loading={loading} dataSource={data} columns={columns}
+    <Table<RequestItem> rowKey="id" size="small" loading={loading} dataSource={data} columns={columns}
       onRow={(r) => ({ onClick: () => navigate(`/requests/${r.id}`), style: { cursor: 'pointer' } })} />
   )
-
-  const defaultTab = hasQueue ? 'queue' : hasAll ? 'all' : 'mine'
 
   const tabs = [
     { key: 'mine', label: 'Мои заявки', children: renderTable(rows.filter((r) => r.is_mine)) },
@@ -80,17 +78,29 @@ export default function RequestsList() {
 
   return (
     <>
-      <div className="scene-bg" aria-hidden><SceneDawnOcean /></div>
-      <div className="scene-fg scene-dark">
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
-          <Typography.Title level={3} className="page-title" style={{ margin: 0 }}>
-            Заявки на командировки</Typography.Title>
-          {canCreate && <Button type="primary" onClick={() => navigate('/requests/new')}>Создать заявку</Button>}
-        </div>
-        <Card styles={{ body: { padding: tabs.length > 1 ? 16 : 0 } }}>
-          {tabs.length > 1 ? <Tabs defaultActiveKey={defaultTab} items={tabs} /> : renderTable(rows.filter((r) => r.is_mine))}
-        </Card>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+        <Typography.Title level={4} className="page-title" style={{ margin: 0 }}>
+          Заявки на командировки</Typography.Title>
+        <Button type="primary" onClick={() => navigate('/requests/new')}>Создать заявку</Button>
       </div>
+
+      <Space size={12} style={{ display: 'flex', marginBottom: 16 }} wrap>
+        {tiles.map((t) => (
+          <div key={t.key}
+            className={`tile${t.tab ? ' tile-clickable' : ''}${t.tab === activeKey && t.tone === 'primary' ? ' tile-active' : ''}`}
+            onClick={() => t.tab && setActiveKey(t.tab)}>
+            <div className="tile-value" style={{ color: t.tone === 'warn' && t.value > 0 ? 'var(--warn)' : undefined }}>
+              {t.value}</div>
+            <div className="tile-label">{t.label}</div>
+          </div>
+        ))}
+      </Space>
+
+      <Card styles={{ body: { padding: tabs.length > 1 ? 16 : 0 } }}>
+        {tabs.length > 1
+          ? <Tabs activeKey={activeKey} onChange={setActiveKey} items={tabs} />
+          : renderTable(rows.filter((r) => r.is_mine))}
+      </Card>
     </>
   )
 }
