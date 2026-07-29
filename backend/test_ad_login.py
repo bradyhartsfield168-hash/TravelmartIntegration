@@ -411,6 +411,24 @@ finally:
 
 db.rollback()
 
+print("=== Без почты нельзя создать заявку ===")
+from fastapi import HTTPException as _HTTPExc
+from app.api.requests import create_request
+from app.schemas.schemas import RequestCreateIn
+from datetime import date, timedelta
+
+nomail_user = ad_get_or_create(db, AdUser(username="nomail.user", full_name="Безпочты Иван", email=None))
+d1 = date.today() + timedelta(days=5)
+payload = RequestCreateIn(employee_name="Безпочты Иван", destination_country="Россия",
+                          destination_city="Казань", date_start=d1, date_end=d1 + timedelta(days=2),
+                          purpose="Решение рабочих вопросов")
+try:
+    create_request(payload, db, nomail_user)
+    check("без почты создать заявку нельзя", False, "заявка создалась!")
+except _HTTPExc as e:
+    check("без почты создать заявку нельзя (422)", e.status_code == 422, e.detail)
+db.rollback()
+
 db.close()
 print(f"\nИтого: {ok} OK, {fail} FAIL")
 sys.exit(1 if fail else 0)

@@ -132,7 +132,11 @@ export default function RequestsList() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
         <Typography.Title level={4} className="page-title" style={{ margin: 0 }}>
           Заявки на командировки</Typography.Title>
-        <Button type="primary" onClick={() => navigate('/requests/new')}>Создать заявку</Button>
+        {me && me.email.includes('@')
+          ? <Button type="primary" onClick={() => navigate('/requests/new')}>Создать заявку</Button>
+          : <Typography.Text type="warning">
+              В домене не указана ваша рабочая почта — создавать заявки нельзя. Обратитесь в IT.
+            </Typography.Text>}
       </div>
 
       <Space size={12} style={{ display: 'flex', marginBottom: 12 }} wrap>

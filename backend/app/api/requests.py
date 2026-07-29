@@ -101,6 +101,14 @@ def limit_preview(data: RequestCreateIn, db: Session = Depends(get_db),
                   user: User = Depends(get_current_user)):
     """«Окно сверки лимитов» перед созданием: считает лимиты и показывает,
     кто будет согласовывать (руководитель отдела или сразу директор) — БЕЗ создания заявки."""
+    # У человека без рабочей почты в домене портал не сможет ни связать с ним заявку,
+    # ни отправить письма — поэтому создание запрещено (решение владельца 2026-07-29).
+    from app.services.ad_login import has_real_email
+    if not has_real_email(user.email):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "У вашей учётной записи в домене не указана рабочая почта — "
+                            "создавать заявки нельзя. Обратитесь в IT, чтобы её добавили.")
+
     from app.models.models import Employee
     from app.services.employees import find_employee, resolve_dept_head
     from app.services.limits import check_limits, OVERALL_TITLES
@@ -132,6 +140,14 @@ def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
     автопроверка лимитов. Если руководителя нет (сам руководитель/директор/не найден) —
     заявка идёт сразу генеральному директору.
     """
+    # У человека без рабочей почты в домене портал не сможет ни связать с ним заявку,
+    # ни отправить письма — поэтому создание запрещено (решение владельца 2026-07-29).
+    from app.services.ad_login import has_real_email
+    if not has_real_email(user.email):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "У вашей учётной записи в домене не указана рабочая почта — "
+                            "создавать заявки нельзя. Обратитесь в IT, чтобы её добавили.")
+
     from app.models.models import Employee
     from app.services.employees import (find_employee, resolve_dept_head, find_user_by_name,
                                         normalize_name, resolve_traveler_email)
