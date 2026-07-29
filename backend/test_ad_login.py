@@ -49,6 +49,24 @@ finally:
     db2.commit()
     db2.close()
 
+# 1б. Повторное ревью, правка 5: AD_LOGIN_ENABLED=False (обычный режим сейчас) —
+# верный ЛОКАЛЬНЫЙ пароль ДОЛЖЕН пускать. Раньше эта сторона не проверялась вовсе.
+db2b = SessionLocal()
+local_user_ok = User(full_name="Локальный Тест Обычный", email="ad.local.ok@medfarmu.ru",
+                     role=Role.EMPLOYEE, password_hash=hash_password("localpass2"))
+db2b.add(local_user_ok)
+db2b.commit()
+_orig_ad_enabled_b = settings.AD_LOGIN_ENABLED
+settings.AD_LOGIN_ENABLED = False
+try:
+    resp = client.post("/api/auth/login", json={"email": local_user_ok.email, "password": "localpass2"})
+    check("верный локальный пароль пускает при выключенном AD", resp.status_code == 200, resp.status_code)
+finally:
+    settings.AD_LOGIN_ENABLED = _orig_ad_enabled_b
+    db2b.delete(local_user_ok)
+    db2b.commit()
+    db2b.close()
+
 # 2. /api/auth/sso с неверным общим секретом -> 401.
 _orig_sso = settings.PROXY_SSO_ENABLED
 _orig_secret = settings.PROXY_SSO_SECRET
@@ -239,6 +257,157 @@ try:
 finally:
     settings.LDAP_BIND_USER = _orig_ldap_user
     settings.LDAP_BIND_PASSWORD = _orig_ldap_pass
+
+print("=== Повторное ревью, правка 4: у email есть предел длины ===")
+from pydantic import ValidationError
+from app.schemas.schemas import LoginIn
+
+try:
+    LoginIn(email="a" * 255, password="x")
+    check("email длиннее 254 символов отклоняется", False)
+except ValidationError:
+    check("email длиннее 254 символов отклоняется", True)
+check("email длиной ровно 254 символа принимается",
+      LoginIn(email="a" * 254, password="x").email == "a" * 254)
+
+print("=== Повторное ревью, правка 3: экранирование LDAP-фильтра само по себе ===")
+from app.services.ad_login import _escape_ldap
+
+check("( экранируется", _escape_ldap("(") == "\\28")
+check(") экранируется", _escape_ldap(")") == "\\29")
+check("* экранируется", _escape_ldap("*") == "\\2a")
+check("\\ экранируется", _escape_ldap("\\") == "\\5c")
+check("нулевой байт экранируется", _escape_ldap("\x00") == "\\00")
+check("обратный слеш не экранируется дважды", _escape_ldap("a\\b") == "a\\5cb")
+check("комбинация спецсимволов", _escape_ldap("(a*b)\\c\x00") == "\\28a\\2ab\\29\\5cc\\00")
+
+print("=== Повторное ревью, правка 1: ищем в каталоге только людей, не берём первую наугад ===")
+import ldap3
+
+
+class _FakeEntry:
+    def __init__(self, sam):
+        self.sAMAccountName = sam
+
+
+class _FakeConn:
+    """Подменяет ldap3.Connection: без сети, отдаёт заранее заготовленные записи."""
+    last_filter = None
+
+    def __init__(self, *a, **kw):
+        pass
+
+    def search(self, base_dn, filt, search_scope=None, attributes=None):
+        _FakeConn.last_filter = filt
+        self.entries = _FakeConn.entries_to_return
+
+    def unbind(self):
+        pass
+
+
+class _FakeServer:
+    def __init__(self, *a, **kw):
+        pass
+
+
+_orig_conn, _orig_server = ldap3.Connection, ldap3.Server
+_orig_ldap_url = settings.LDAP_URL
+settings.LDAP_URL = "ldap://fake"
+settings.LDAP_BIND_USER = "service.account"
+settings.LDAP_BIND_PASSWORD = "any"
+ldap3.Connection = _FakeConn
+ldap3.Server = _FakeServer
+
+warnings = []
+_orig_warning = ad_login_mod.log.warning
+ad_login_mod.log.warning = lambda msg, *a, **kw: warnings.append((msg, a))
+
+try:
+    # Одна запись — фильтр ограничен людьми и по mail, и по логину.
+    _FakeConn.entries_to_return = [_FakeEntry("ivanov.i")]
+    result = find_login("ivanov@medfarmu.ru")
+    check("найденная одна запись — логин возвращается", result == "ivanov.i", result)
+    check("фильтр по почте ограничен людьми",
+          "(objectCategory=person)" in _FakeConn.last_filter
+          and "(objectClass=user)" in _FakeConn.last_filter
+          and "mail=ivanov@medfarmu.ru" in _FakeConn.last_filter,
+          _FakeConn.last_filter)
+
+    _FakeConn.entries_to_return = [_FakeEntry("petrov.p")]
+    find_login("petrov.p")
+    check("фильтр по голому логину тоже ограничен людьми",
+          "(objectCategory=person)" in _FakeConn.last_filter
+          and "sAMAccountName=petrov.p" in _FakeConn.last_filter,
+          _FakeConn.last_filter)
+
+    # Несколько записей на один фильтр (тёзка/группа/общий ящик) — честный отказ,
+    # а не первая попавшаяся запись.
+    warnings.clear()
+    _FakeConn.entries_to_return = [_FakeEntry("hr.mailbox"), _FakeEntry("kabanova.v")]
+    result = find_login("hr@medfarmu.ru")
+    check("несколько найденных записей -> None, не берём первую наугад", result is None, result)
+    check("про неоднозначные записи пишем предупреждение с их числом",
+          any(2 in a for _, a in warnings), warnings)
+finally:
+    ldap3.Connection = _orig_conn
+    ldap3.Server = _orig_server
+    settings.LDAP_URL = _orig_ldap_url
+    settings.LDAP_BIND_USER = _orig_ldap_user
+    settings.LDAP_BIND_PASSWORD = _orig_ldap_pass
+    ad_login_mod.log.warning = _orig_warning
+
+print("=== Повторное ревью, правка 2: карта ролей заполнена ЧАСТИЧНО (не пустая!) ===")
+# Сценарий из ревью: IT прислали ТОЛЬКО группу для администратора. Карта уже не
+# пустая — старая защита («если не cfg.role_map») тут же выключилась бы для всех
+# остальных ролей. Директор без группы «IT» не должен провалиться в «Сотрудника».
+director2 = User(full_name="Директор Частичная Карта", email="director.partial@medfarmu.ru",
+                  role=Role.DIRECTOR, password_hash="x")
+db.add(director2)
+db.flush()
+_orig_role_map2 = settings.MFO_SSO_ROLE_MAP
+settings.MFO_SSO_ROLE_MAP = '{"admin": ["IT"]}'
+try:
+    ad_same2 = AdUser(username="director.partial", full_name="Директор Частичная Карта",
+                       email="director.partial@medfarmu.ru", role=None, groups=frozenset())
+    updated2 = ad_get_or_create(db, ad_same2)
+    check("частичная карта (только admin): роль директора без своей группы не слетела",
+          updated2.role == Role.DIRECTOR, updated2.role)
+finally:
+    settings.MFO_SSO_ROLE_MAP = _orig_role_map2
+
+# Обратная сторона правила: роль текущего пользователя ЕСТЬ среди ролей карты
+# (значит эта роль картой управляется) — человека убрали из группы HR, роль
+# должна пересчитаться (уйти на запасной вариант, а не остаться HR навсегда).
+hr_user = User(full_name="Уволенный ИзHR", email="hr.removed@medfarmu.ru",
+               role=Role.HR, password_hash="x")
+db.add(hr_user)
+db.flush()
+_orig_role_map3 = settings.MFO_SSO_ROLE_MAP
+settings.MFO_SSO_ROLE_MAP = '{"hr": ["Отдел кадров"]}'
+try:
+    ad_no_group = AdUser(username="hr.removed", full_name="Уволенный ИзHR",
+                          email="hr.removed@medfarmu.ru", role=None, groups=frozenset())
+    updated3 = ad_get_or_create(db, ad_no_group)
+    check("роль HR управляется картой -> пересчиталась, когда группу убрали",
+          updated3.role != Role.HR, updated3.role)
+finally:
+    settings.MFO_SSO_ROLE_MAP = _orig_role_map3
+
+# И симметрично: человека ДОБАВИЛИ в группу HR — роль должна назначиться.
+new_hire = User(full_name="Новый Кадровик", email="hr.newhire@medfarmu.ru",
+                role=Role.EMPLOYEE, password_hash="x")
+db.add(new_hire)
+db.flush()
+_orig_role_map4 = settings.MFO_SSO_ROLE_MAP
+settings.MFO_SSO_ROLE_MAP = '{"hr": ["Отдел кадров"]}'
+try:
+    ad_with_group = AdUser(username="hr.newhire", full_name="Новый Кадровик",
+                           email="hr.newhire@medfarmu.ru", role=None, groups=frozenset({"Отдел кадров"}))
+    updated4 = ad_get_or_create(db, ad_with_group)
+    check("человека добавили в группу HR -> роль назначилась",
+          updated4.role == Role.HR, updated4.role)
+finally:
+    settings.MFO_SSO_ROLE_MAP = _orig_role_map4
 
 db.rollback()
 

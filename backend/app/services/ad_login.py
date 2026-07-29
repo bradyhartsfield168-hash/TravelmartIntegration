@@ -114,7 +114,15 @@ def find_login(raw: str) -> str | None:
     if not cfg.ldap_configured:
         return None
     safe = _escape_ldap(raw)
-    filt = f"(|(mail={safe})(userPrincipalName={safe}))" if "@" in raw else f"(sAMAccountName={safe})"
+    # Ограничиваем поиск людьми: атрибут mail есть не только у сотрудников —
+    # он есть у групп рассылки, контактов и общих ящиков (в проекте реально
+    # существует общий ящик hr@medfarmu.ru). Без этого условия человек, чей
+    # адрес совпал с адресом такой записи, мог найтись не тот.
+    person = "(objectCategory=person)(objectClass=user)"
+    if "@" in raw:
+        filt = f"(&{person}(|(mail={safe})(userPrincipalName={safe})))"
+    else:
+        filt = f"(&{person}(sAMAccountName={safe}))"
     try:
         from ldap3 import SUBTREE, NONE, Connection, Server
         server = Server(cfg.ldap_url, get_info=NONE, connect_timeout=5)
@@ -126,6 +134,13 @@ def find_login(raw: str) -> str | None:
     try:
         conn.search(cfg.ldap_base_dn, filt, search_scope=SUBTREE, attributes=["sAMAccountName"])
         if not conn.entries:
+            return None
+        if len(conn.entries) > 1:
+            # Порядок выдачи каталога не определён — брать первую наугад нельзя.
+            # Несколько совпадений на такой фильтр = неоднозначные данные в
+            # каталоге, о них должны узнать IT, а не тихо пускать не того человека.
+            log.warning("AD: поиск логина по %r нашёл %d записей вместо одной — отказ",
+                        raw, len(conn.entries))
             return None
         entry = conn.entries[0]
         return str(entry.sAMAccountName) if getattr(entry, "sAMAccountName", None) else None
@@ -201,12 +216,17 @@ def email_key(ad: AdUser) -> str:
 def ad_get_or_create(db, ad: AdUser):
     """Учётная запись портала по данным из AD: завести или обновить.
 
-    Роль пересчитывается на каждом входе — убрали из группы AD, права уходят.
-    Исключения: (1) роль «Администратор», выданную вручную (set_role.py), вход
-    не понижает; (2) пока MFO_SSO_ROLE_MAP пустая (IT ещё не прислали названия
-    групп), роль существующего пользователя вообще не трогаем — иначе директор,
-    HR и офис-менеджер при первом же входе через AD получили бы «Сотрудника»
-    и согласование встало бы. Новым пользователям в этом случае роль всё равно
+    Роль пересчитывается, только если она «управляется» картой групп AD —
+    иначе первая же группа, которую пришлют IT (пусть для одной-единственной
+    роли), выключила бы защиту сразу для ВСЕХ ролей: директор, HR и
+    офис-менеджер, которых в карту ещё не внесли, при следующем входе стали
+    бы «Сотрудниками». Правило: (1) роль «Администратор», выданную вручную
+    (set_role.py), вход не понижает никогда; (2) если ТЕКУЩАЯ роль
+    пользователя — одна из тех, что раздаёт карта, пересчитываем (человека
+    могли убрать из группы — права должны уйти); (3) если роль, вычисленная
+    по группам, входит в набор ролей из групп (GROUP_ROLES), назначаем её
+    (человека в группу добавили); (4) иначе роль не трогаем — карта пока
+    ничего не знает про эту роль. Новым пользователям роль всё равно
     ставится (как и раньше — «Сотрудник», либо руководитель отдела по 1С).
     """
     import secrets
@@ -252,12 +272,18 @@ def ad_get_or_create(db, ad: AdUser):
         if ad.full_name:
             user.full_name = ad.full_name
         if user.role != Role.ADMIN:
-            if not cfg.role_map:
+            roles_in_map = {r for r, _ in cfg.role_map}
+            if user.role in roles_in_map:
+                # Текущая роль — из тех, что раздаёт карта: могли убрать из группы.
+                user.role = role
+            elif role in GROUP_ROLES:
+                # Новая роль пришла из группы AD — человека туда добавили.
+                user.role = role
+            else:
                 log.warning(
-                    "MFO_SSO_ROLE_MAP не настроена — роль пользователя %s (%s) не тронута (осталась %s)",
+                    "Роль пользователя %s (%s, текущая роль %s) картой групп AD не "
+                    "управляется — не тронута",
                     user.email, ad.username, user.role,
                 )
-            else:
-                user.role = role
     db.flush()
     return user

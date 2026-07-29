@@ -15,7 +15,7 @@ class LoginIn(BaseModel):
     # Не EmailStr: при входе через AD сюда попадает и доменный логин (ivanov.i),
     # не только почта — pydantic отклонил бы его 422-й ошибкой раньше, чем дошло
     # бы до наших проверок в auth.py.
-    email: str = Field(min_length=1)
+    email: str = Field(min_length=1, max_length=254)
     password: str
 
 
