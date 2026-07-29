@@ -8,6 +8,7 @@ import {
 import { useNavigate } from 'react-router-dom'
 import dayjs, { type Dayjs } from 'dayjs'
 import { api, errorText, type LimitResult, type LimitLine } from '../api'
+import { OVERALL_TAG, LINE_TAG, lineColor } from '../limits-ui'
 
 interface FormValues {
   external_id?: string
@@ -45,15 +46,6 @@ const CLASS_OPTIONS: Record<string, { value: string }[]> = {
   'ж/д': [{ value: 'плацкарт' }, { value: 'сидячий' }, { value: 'купе' }, { value: 'СВ' }, { value: 'люкс' }],
 }
 
-// Цвет итога проверки лимитов
-const OVERALL_TAG: Record<string, { color: string }> = {
-  within: { color: 'green' },
-  exceeded: { color: 'red' },
-  insufficient: { color: 'orange' },
-  not_checked: { color: 'blue' },
-}
-const lineColor = (s: string) => (s === 'ok' ? 'green' : s === 'exceeded' ? 'red' : 'orange')
-
 export default function RequestNew() {
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
@@ -70,6 +62,9 @@ export default function RequestNew() {
   const [overComment, setOverComment] = useState('')
 
   const [transportType, setTransportType] = useState<string | undefined>()
+  const [composition, setComposition] = useState<string>('билеты и отель')
+  const noTickets = composition === 'только отель'
+  const noHotel = composition === 'только билеты'
 
   // «Возврат из TravelMart»: открываем сайт в новой вкладке; когда сотрудник
   // возвращается на нашу вкладку — показываем окно-подсказку продолжить заявку.
@@ -143,24 +138,18 @@ export default function RequestNew() {
 
   return (
     <>
-    {/* форма шире и по центру — равные отступы от рам окна (переплёты симметричны центру сцены) */}
-    <Card title="Новая заявка на командировку" style={{ maxWidth: 1180, margin: '0 auto' }}>
+    <Card title="Новая заявка на командировку" style={{ maxWidth: 900, margin: '0 auto' }}>
       <Alert type="info" showIcon style={{ marginBottom: 16 }}
-        message="Сначала подберите билеты и отель в TravelMart"
-        description={
-          <Space direction="vertical" size={6}>
-            <Typography.Text>
-              Оформите билеты/гостиницу на сайте TravelMart, затем вернитесь сюда, впишите
-              № командировки с сайта и заполните заявку — она уйдёт на согласование.
-            </Typography.Text>
-            <Button type="primary" onClick={openTravelmart}>
-              Перейти в TravelMart ↗
-            </Button>
+        message={
+          <Space wrap>
+            <span>Сначала подберите билеты и отель в TravelMart, затем впишите № командировки сюда.</span>
+            <Button size="small" type="primary" onClick={openTravelmart}>Перейти в TravelMart ↗</Button>
           </Space>
         } />
       <Form<FormValues> layout="vertical" onFinish={onFinish}
         initialValues={{ destination_country: 'Россия', trip_composition: 'билеты и отель',
                          ...(isEmployee ? { employee_name: me?.full_name } : {}) }}>
+        <Typography.Title level={5} style={{ marginTop: 0 }}>Кто едет</Typography.Title>
         <Row gutter={16}>
           <Col span={12}>
             <Form.Item name="employee_name" label="ФИО командируемого сотрудника"
@@ -176,6 +165,7 @@ export default function RequestNew() {
           </Col>
         </Row>
 
+        <Typography.Title level={5}>Куда и когда</Typography.Title>
         <Row gutter={16}>
           <Col span={6}>
             <Form.Item name="destination_country" label="Страна назначения" rules={[{ required: true }]}>
@@ -196,7 +186,6 @@ export default function RequestNew() {
             </Form.Item>
           </Col>
         </Row>
-
         <Row gutter={16}>
           <Col span={8}>
             <Form.Item name="purpose" label="Цель поездки (пойдёт в отчёты)"
@@ -204,10 +193,14 @@ export default function RequestNew() {
               <Select placeholder="Выберите цель" options={PURPOSES} />
             </Form.Item>
           </Col>
+        </Row>
+
+        <Typography.Title level={5}>Что бронируем и за сколько</Typography.Title>
+        <Row gutter={16}>
           <Col span={8}>
             <Form.Item name="trip_composition" label="Состав поездки"
               rules={[{ required: true, message: 'Выберите состав' }]}>
-              <Select options={[
+              <Select onChange={(v) => setComposition(v)} options={[
                 { value: 'только билеты' }, { value: 'только отель' }, { value: 'билеты и отель' }]} />
             </Form.Item>
           </Col>
@@ -217,33 +210,30 @@ export default function RequestNew() {
                 options={[{ value: 'МФД' }, { value: 'МФО' }, { value: 'ИП Бордей' }]} />
             </Form.Item>
           </Col>
-        </Row>
-
-        {/* Данные для автопроверки лимитов */}
-        <Typography.Text type="secondary">Данные для проверки лимитов:</Typography.Text>
-        <Row gutter={16} style={{ marginTop: 8 }}>
-          <Col span={6}>
+          <Col span={8}>
             <Form.Item name="transport_type" label="Транспорт">
-              <Select allowClear placeholder="Вид"
+              <Select allowClear placeholder="Вид" disabled={noTickets}
                 onChange={(v) => setTransportType(v)}
                 options={[{ value: 'авиа' }, { value: 'ж/д' }, { value: 'нет' }]} />
             </Form.Item>
           </Col>
+        </Row>
+        <Row gutter={16}>
           <Col span={6}>
             <Form.Item name="transport_class" label="Класс билета">
               <Select allowClear placeholder="Класс"
-                disabled={!transportType || transportType === 'нет'}
+                disabled={noTickets || !transportType || transportType === 'нет'}
                 options={CLASS_OPTIONS[transportType ?? ''] ?? []} />
             </Form.Item>
           </Col>
           <Col span={6}>
             <Form.Item name="transport_cost" label="Стоимость билетов, ₽">
-              <InputNumber min={0} style={{ width: '100%' }} placeholder="напр. 4500" />
+              <InputNumber min={0} style={{ width: '100%' }} disabled={noTickets} placeholder="напр. 4500" />
             </Form.Item>
           </Col>
           <Col span={6}>
             <Form.Item name="accommodation_cost" label="Проживание, ₽/сутки">
-              <InputNumber min={0} style={{ width: '100%' }} placeholder="напр. 6000" />
+              <InputNumber min={0} style={{ width: '100%' }} disabled={noHotel} placeholder="напр. 6000" />
             </Form.Item>
           </Col>
         </Row>
@@ -305,12 +295,16 @@ export default function RequestNew() {
       {checking && <Alert type="info" showIcon message="Проверяю лимиты…" />}
       {!checking && preview && (
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
-          <Space wrap>
-            <Tag color={OVERALL_TAG[preview.overall]?.color ?? 'blue'} style={{ fontSize: 14 }}>
-              {preview.overall_title ?? preview.overall}
-            </Tag>
-            <Typography.Text type="secondary">Категория: {preview.category_title}</Typography.Text>
-          </Space>
+          <Alert
+            type={preview.overall === 'within' ? 'success'
+                : preview.overall === 'exceeded' ? 'error'
+                : preview.overall === 'insufficient' ? 'warning' : 'info'}
+            showIcon
+            style={{ marginBottom: 12 }}
+            message={preview.overall_title ?? OVERALL_TAG[preview.overall]}
+            description={preview.approver} />
+
+          <Typography.Text type="secondary">Категория: {preview.category_title}</Typography.Text>
 
           {!preview.employee_found && (
             <Alert type="warning" showIcon
@@ -320,8 +314,6 @@ export default function RequestNew() {
                 + 'Проверьте ФИО и организацию.'} />
           )}
 
-          <Alert type="info" showIcon message={preview.approver} />
-
           <Table<LimitLine> rowKey="item" dataSource={preview.lines} size="small" pagination={false}
             columns={[
               { title: 'Показатель', dataIndex: 'item' },
@@ -329,24 +321,20 @@ export default function RequestNew() {
               { title: 'Лимит', dataIndex: 'limit', width: 160 },
               {
                 title: 'Итог', dataIndex: 'status', width: 120,
-                render: (s: string) => (
-                  <Tag color={lineColor(s)}>
-                    {s === 'ok' ? 'в пределах' : s === 'exceeded' ? 'превышение' : 'нет данных'}
-                  </Tag>
+                render: (s: LimitLine['status']) => (
+                  <Tag color={lineColor(s)}>{LINE_TAG[s]}</Tag>
                 ),
               },
             ]} />
 
           {preview.overall === 'exceeded' && (
-            <>
-              <Alert type="error" showIcon
-                message="Обнаружено превышение лимитов"
-                description={'Чтобы отправить заявку на согласование, укажите обязательный комментарий — '
-                  + 'причину превышения (её увидят руководитель и директор).'} />
+            <Form.Item
+              validateStatus={overComment.trim() ? undefined : 'error'}
+              help={overComment.trim() ? undefined : 'При превышении лимитов комментарий обязателен'}>
               <Input.TextArea rows={3} value={overComment}
                 onChange={(e) => setOverComment(e.target.value)}
-                placeholder="Например: не было мест в купе, ехали в СВ; согласовано устно с руководителем" />
-            </>
+                placeholder="Почему выбран вариант с превышением..." />
+            </Form.Item>
           )}
           {preview.overall === 'insufficient' && (
             <Alert type="warning" showIcon

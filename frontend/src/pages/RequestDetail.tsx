@@ -7,8 +7,9 @@ import { UploadOutlined, FileExcelOutlined, FilePdfOutlined, DownloadOutlined } 
 import { useNavigate, useParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import {
-  api, addFactComment, errorText, type AvailableAction, type LimitResult, type RequestDetail, type User,
+  api, addFactComment, errorText, type AvailableAction, type LimitLine, type LimitResult, type RequestDetail, type User,
 } from '../api'
+import { OVERALL_TAG, overallColor, LINE_TAG, lineColor } from '../limits-ui'
 
 const statusColor: Record<string, string> = {
   'В процессе': 'blue',
@@ -30,12 +31,6 @@ const NOTIFY_ROLES: { key: string; title: string; def: string }[] = [
 // отмечаем у нас; при подключении API этот шаг станет автоматическим)
 const TRAVELMART_URL = 'https://smart.travelmart.ru'
 
-// Цвет итога проверки лимитов
-const overallColor: Record<string, string> = {
-  within: 'green', exceeded: 'red', insufficient: 'orange', not_checked: 'blue',
-}
-const lineTag = (s: string) => (s === 'ok' ? 'green' : s === 'exceeded' ? 'red' : 'orange')
-
 // Кнопки с «положительным» действием — синие, отказы — красные
 const dangerActions = new Set(['reject', 'return'])
 
@@ -45,26 +40,20 @@ function LimitResultView({ lr }: { lr: LimitResult }) {
   return (
     <Space direction="vertical" size={10} style={{ width: '100%' }}>
       <Space wrap>
-        <Tag color={overallColor[lr.overall] ?? 'blue'} style={{ fontSize: 14 }}>
-          {lr.overall_title
-            ?? (lr.overall === 'within' ? 'В пределах лимитов'
-              : lr.overall === 'exceeded' ? 'Есть превышение лимитов'
-              : lr.overall === 'insufficient' ? 'Недостаточно данных'
-              : 'Не проверяется')}
+        <Tag color={overallColor(lr.overall)} style={{ fontSize: 14 }}>
+          {lr.overall_title ?? OVERALL_TAG[lr.overall]}
         </Tag>
         <Typography.Text type="secondary">Категория: {lr.category_title}</Typography.Text>
       </Space>
-      <Table rowKey="item" dataSource={lr.lines} size="small" pagination={false}
+      <Table<LimitLine> rowKey="item" dataSource={lr.lines} size="small" pagination={false}
         columns={[
           { title: 'Показатель', dataIndex: 'item' },
           { title: 'В заявке', dataIndex: 'value', width: 150 },
           { title: 'Лимит', dataIndex: 'limit', width: 160 },
           {
             title: 'Итог', dataIndex: 'status', width: 130,
-            render: (s: string) => (
-              <Tag color={lineTag(s)}>
-                {s === 'ok' ? 'в пределах' : s === 'exceeded' ? 'превышение' : 'нет данных'}
-              </Tag>
+            render: (s: LimitLine['status']) => (
+              <Tag color={lineColor(s)}>{LINE_TAG[s]}</Tag>
             ),
           },
         ]} />
