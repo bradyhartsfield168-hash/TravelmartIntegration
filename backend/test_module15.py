@@ -43,6 +43,24 @@ check("сотрудник видит отдел и должность",
 check("руководитель отдела подставлен хотя бы кому-то",
       any(r.get("dept_head_name") for r in rows_admin))
 
+print("=== Журнал по системе ===")
+from app.api.admin import system_audit, system_notifications
+
+out = system_audit(limit=5, offset=0, db=db, user=admin)
+check("администратор получает журнал действий", isinstance(out.get("rows"), list))
+check("в ответе есть общее число", isinstance(out.get("total"), int))
+check("ограничение limit соблюдается", len(out["rows"]) <= 5, len(out["rows"]))
+
+out_mail = system_notifications(limit=5, offset=0, db=db, user=admin)
+check("администратор получает журнал писем", isinstance(out_mail.get("rows"), list))
+
+for name, fn in (("действий", system_audit), ("писем", system_notifications)):
+    try:
+        fn(limit=5, offset=0, db=db, user=staff)
+        check(f"сотрудник НЕ получает журнал {name}", False, "запрос прошёл!")
+    except HTTPException as e:
+        check(f"сотрудник НЕ получает журнал {name} (403)", e.status_code == 403, e.detail)
+
 db.close()
 print(f"\nИтого: {ok} OK, {fail} FAIL")
 sys.exit(1 if fail else 0)
