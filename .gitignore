@@ -18,3 +18,4 @@ frontend/dist/
 *.log
 logs/
 backups/
+.superpowers/
