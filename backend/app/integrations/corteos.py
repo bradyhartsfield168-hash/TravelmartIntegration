@@ -321,6 +321,12 @@ def list_changed_reserves(hours: int = 24) -> list[int]:
 #
 # Авторизация здесь НЕ логин с паролем, а ключ группы (id_Group + GroupSecurityKey),
 # который выдаёт партнёр. Без него стенд отвечает «Security key validation exception».
+#
+# В контракте (sso.wsdl, SetAuthHeader) у операции Set объявлен ЕЩЁ и SOAP-заголовок
+# с Login/Password — мы его не шлём. Это не догадка: 30.07 демо-стенд принял наш запрос
+# БЕЗ этого заголовка и ответил именно «Security key validation exception» (т.е. дошёл
+# до проверки ключа группы, а не отверг запрос раньше из-за отсутствия заголовка) —
+# живое доказательство, что для Set заголовок не обязателен, ключа группы достаточно.
 
 
 def build_sso_request(outer_id: str, origin: str, destination: str,
@@ -336,6 +342,13 @@ def build_sso_request(outer_id: str, origin: str, destination: str,
     ASMX (XmlSerializer), который в таких случаях обычно не валидирует XSD строго и просто
     берёт значения по умолчанию для отсутствующих атрибутов. Если партнёр начнёт эти поля
     реально требовать — добавить, когда появится источник данных (пол/дата рождения).
+
+    У Account (тип AccountDetails) в контракте, кроме атрибутов id_Group/GroupSecurityKey/
+    Email, есть ещё дочерние поля: id_Role (в XSD обязательный, но nillable — можно слать
+    nil) и PersonToCreate (необязательный, второй способ передать данные персоны прямо
+    сюда). Мы их не шлём — вероятно, безвредно (Email+AccountDetails уже задаёт, к какому
+    аккаунту привязать переход), но не проверено вживую. В день получения ключа группы —
+    первым делом проверить, не ругается ли Set на отсутствие id_Role.
     """
     parts = (employee_name or "").split()
     last, first, middle = (parts + ["", "", ""])[:3]

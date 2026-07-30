@@ -119,10 +119,11 @@ res = do_action(oa2["id"], ActionIn(action="approve", expected_stage=Stage.DIREC
 check("после действия директора ответ отдаётся (не 403)", res["stage"] == Stage.SBIS_SIGNING, res["stage"])
 
 print("\n=== Под-ресурсы чужой заявки закрыты ===")
-from app.api.requests import get_audit, get_notifications, available_actions
+from app.api.requests import get_audit, get_notifications, available_actions, provider_link
 from app.api.files import list_files
 for fn_name, fn in [("журнал действий", get_audit), ("журнал писем", get_notifications),
-                    ("кнопки", available_actions), ("файлы", list_files)]:
+                    ("кнопки", available_actions), ("файлы", list_files),
+                    ("переход к поставщику", provider_link)]:
     try:
         fn(oa["id"], db, alien)
         check(f"посторонний НЕ получает {fn_name} чужой заявки", False, "не было исключения")
