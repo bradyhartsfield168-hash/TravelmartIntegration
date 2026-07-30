@@ -448,17 +448,11 @@ has no attribute 'fetch_reservation'`.
 # --- Разговор по сети ---------------------------------------------------------
 # Библиотеку SOAP не ставим: запросов всего четыре, а лишняя зависимость на закрытом
 # сервере — лишняя боль при переносе. Тот же подход, что у клиента 1С.
-import ssl
 import urllib.request
 from threading import Lock
 
 _token: tuple[str, datetime] | None = None   # (значение, до какого времени годен)
 _token_lock = Lock()
-
-# У демо-стенда сертификат бывает самоподписанным. Для боевого адреса проверку вернуть.
-_SSL = ssl.create_default_context()
-_SSL.check_hostname = False
-_SSL.verify_mode = ssl.CERT_NONE
 
 
 def _call(url: str, action: str, body: str) -> str | None:
@@ -468,7 +462,9 @@ def _call(url: str, action: str, body: str) -> str | None:
         url, data=body.encode("utf-8"),
         headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": action})
     try:
-        with urllib.request.urlopen(request, timeout=settings.CORTEOS_TIMEOUT, context=_SSL) as answer:
+        # проверка сертификата — штатная: адреса партнёра её проходят (проверено 30.07),
+        # отключать её ради «чтобы точно заработало» нельзя — это открытая дверь для подмены
+        with urllib.request.urlopen(request, timeout=settings.CORTEOS_TIMEOUT) as answer:
             return answer.read().decode("utf-8")
     except Exception as exc:
         log.warning("Демлинк не ответил (%s): %s", action.rsplit("/", 1)[-1], exc)

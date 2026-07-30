@@ -11,7 +11,6 @@
 """
 import os
 import re
-import ssl
 import urllib.request
 from datetime import datetime, timedelta
 
@@ -20,18 +19,13 @@ AUTH = "https://stage1.corteos.ru/XmlGate/V3/Authorization.asmx"
 SSO = "http://test.sso.corteos.ru/XmlGate/DataService.asmx"
 ENDCUSTOMER = "https://stage1.corteos.ru/XmlGate/EndCustomer/EndCustomerAPI.asmx"
 
-# У stage-сервера сертификат может быть самоподписанным — для диагностики это не важно.
-_CTX = ssl.create_default_context()
-_CTX.check_hostname = False
-_CTX.verify_mode = ssl.CERT_NONE
-
-
 def _fetch(url: str, body: bytes | None = None, action: str = "") -> str:
+    # Проверка сертификата штатная: адреса партнёра её проходят (проверено 30.07).
     headers = {"Content-Type": "text/xml; charset=utf-8"}
     if action:
         headers["SOAPAction"] = action
     req = urllib.request.Request(url, data=body, headers=headers)
-    return urllib.request.urlopen(req, timeout=20, context=_CTX).read().decode("utf-8")
+    return urllib.request.urlopen(req, timeout=20).read().decode("utf-8")
 
 
 def check(name: str, url: str) -> bool:
