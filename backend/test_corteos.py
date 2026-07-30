@@ -287,5 +287,57 @@ check("401 на сам Login не вешает поток (нет самобло
 settings.CORTEOS_ENABLED = False
 corteos._token = None
 
+print("\n=== 3. Сопоставление брони с заявкой ===")
+from datetime import timedelta
+from sqlalchemy import select
+from app.models.db import SessionLocal
+from app.models.models import User, Request, Stage, Notification
+from app.schemas.schemas import RequestCreateIn
+from app.api.requests import create_request
+from app.services.booking_sync import apply_reservation
+from app.integrations.corteos import ParsedReservation
+from app.services.booking_fact import BookingFact
+
+db = SessionLocal()
+director = db.query(User).filter(User.email == "nikolay.bordey@medfarmu.ru").first()
+d1 = date.today() + timedelta(days=9); d2 = d1 + timedelta(days=2)
+out = create_request(RequestCreateIn(
+    employee_name="Виноградов Алексей Евгеньевич", payer="МФД",
+    destination_city="Санкт-Петербург", date_start=d1, date_end=d2,
+    purpose="Решение рабочих вопросов", trip_composition="билеты и отель",
+    transport_type="ж/д", transport_class="купе",
+    transport_cost=6000, accommodation_cost=5000), db, director)
+req_id = out["id"]
+
+parsed = ParsedReservation(
+    outer_id=str(req_id), trip_number="7781234",
+    fact=BookingFact(trip_number="7781234", date_departure=d1, date_arrival=d2,
+                     destination_city="Санкт-Петербург", transport_type="ж/д",
+                     transport_class="купе", transport_cost=6000, accommodation_cost=5000))
+res = apply_reservation(db, parsed)
+check("заявка найдена по нашему номеру", res["matched"] and res["request_id"] == req_id, str(res))
+check("факт сохранён в заявке", (db.get(Request, req_id).booking_fact or {}).get("fact") is not None)
+
+before = db.scalar(select(Notification).order_by(Notification.id.desc()))
+lost = ParsedReservation(outer_id="999999", trip_number="7781299", fact=BookingFact())
+res2 = apply_reservation(db, lost)
+after = db.scalar(select(Notification).order_by(Notification.id.desc()))
+check("чужая бронь не сопоставлена", res2["matched"] is False, str(res2))
+check("администратору ушло письмо", after is not None and (before is None or after.id != before.id))
+
+res3 = apply_reservation(db, parsed)
+check("повтор ничего не ломает", res3["matched"] is True, str(res3))
+
+# Та же несопоставленная бронь во второй раз — письмо администратору НЕ дублируется
+# (иначе при каждом опросе один и тот же мусор от партнёра плодил бы спам).
+before2 = db.scalar(select(Notification).order_by(Notification.id.desc()))
+res4 = apply_reservation(db, lost)
+after2 = db.scalar(select(Notification).order_by(Notification.id.desc()))
+check("повторная несопоставленная бронь не плодит письма",
+      res4["matched"] is False and after2 is not None and before2 is not None
+      and after2.id == before2.id)
+
+db.query(Request).filter(Request.id == req_id).delete(); db.commit()
+
 print(f"\nИтого: OK={ok}, FAIL={fail}")
 sys.exit(1 if fail else 0)
