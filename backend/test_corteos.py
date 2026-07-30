@@ -3,6 +3,7 @@
 Живых вызовов к партнёру НЕТ — всё на записанных образцах.
 Запуск: python test_corteos.py"""
 import io, sys
+import threading
 import urllib.error
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -208,6 +209,80 @@ finally:
     corteos.urllib.request.urlopen = _orig_urlopen
 check("после отказа авторизации кэш токена сброшен", corteos._token is None,
       f"получено {corteos._token}")
+
+print("\n=== 6. Битый (не-XML) ответ партнёра не роняет разбор ===")
+# Воспроизводим находку ревью: страница ошибки прокси / обрезанное тело вместо XML.
+# Раньше падало исключением не в get_token, а в fetch_reservation/list_changed_reserves,
+# потому что они зовут get_token ДО своей собственной защиты разбора ответа.
+settings.CORTEOS_ENABLED = True
+settings.CORTEOS_LOGIN = "test@example.ru"
+settings.CORTEOS_PASSWORD = "x"
+corteos._token = None
+corteos._call = lambda *a, **k: "это не XML, а страница ошибки прокси"
+try:
+    token = corteos.get_token()
+    check("битый ответ на Login не роняет get_token", token is None, f"получено {token!r}")
+except Exception as exc:
+    check("битый ответ на Login не роняет get_token", False, f"вылетело исключение: {exc!r}")
+
+corteos._token = None
+try:
+    result = corteos.fetch_reservation(id_complex=1)
+    check("fetch_reservation не падает при битом ответе на Login", result is None, f"получено {result!r}")
+except Exception as exc:
+    check("fetch_reservation не падает при битом ответе на Login", False, f"вылетело исключение: {exc!r}")
+
+corteos._token = None
+try:
+    result = corteos.list_changed_reserves()
+    check("list_changed_reserves не падает при битом ответе на Login", result == [], f"получено {result!r}")
+except Exception as exc:
+    check("list_changed_reserves не падает при битом ответе на Login", False, f"вылетело исключение: {exc!r}")
+
+corteos._call = _orig_call
+corteos._token = None
+
+print("\n=== 7. Срок токена со смещением часового пояса ===")
+# Партнёр вправе прислать DateValid со смещением (+03:00), а не только «голое» время.
+TOKEN_TZ = """<?xml version="1.0"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body><LoginResponse><LoginResult>
+    <TokenValue>TZ789</TokenValue>
+    <DateValid>2099-01-01T10:00:00+03:00</DateValid>
+  </LoginResult></LoginResponse></soap:Body>
+</soap:Envelope>"""
+corteos._call = lambda *a, **k: TOKEN_TZ
+try:
+    token = corteos.get_token()
+    # сравнение "aware > naive" валится TypeError'ом — сюда бы и упало без фикса
+    still_valid = corteos._token is not None and corteos._token[1] > datetime.now()
+    check("срок со смещением пояса разобран и сравним с datetime.now() без ошибки",
+          token == "TZ789" and corteos._token[1].tzinfo is None and still_valid,
+          f"получено token={token!r} valid_until={corteos._token[1] if corteos._token else None}")
+except TypeError as exc:
+    check("срок со смещением пояса разобран и сравним с datetime.now() без ошибки", False,
+          f"упало TypeError: {exc}")
+corteos._call = _orig_call
+corteos._token = None
+
+print("\n=== 8. Отказ авторизации на самом Login не вешает поток ===")
+# _call(holding_token_lock=True) сбрасывает кэш БЕЗ повторного захвата _token_lock —
+# иначе (лок уже держит get_token) поток бы навсегда завис на self-deadlock.
+# Гоняем в отдельном потоке с join(timeout=...), чтобы регрессия не подвесила тест навечно.
+corteos._token = None
+_orig_urlopen2 = corteos.urllib.request.urlopen
+corteos.urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(
+    urllib.error.HTTPError("http://x", 401, "Unauthorized", None, None))
+_result_holder = {}
+def _call_get_token():
+    _result_holder["token"] = corteos.get_token()
+_t = threading.Thread(target=_call_get_token, daemon=True)
+_t.start()
+_t.join(timeout=5)
+corteos.urllib.request.urlopen = _orig_urlopen2
+check("401 на сам Login не вешает поток (нет самоблокировки на _token_lock)",
+      not _t.is_alive() and _result_holder.get("token") is None,
+      f"поток жив={_t.is_alive()}, результат={_result_holder.get('token')!r}")
 
 settings.CORTEOS_ENABLED = False
 corteos._token = None

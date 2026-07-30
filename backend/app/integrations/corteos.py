@@ -160,9 +160,15 @@ _token: tuple[str, datetime] | None = None   # (значение, до како�
 _token_lock = Lock()
 
 
-def _call(url: str, action: str, body: str) -> str | None:
+def _call(url: str, action: str, body: str, *, holding_token_lock: bool = False) -> str | None:
     """Отправляет запрос и возвращает ответ. Ошибка — не исключение наружу, а None:
-    сбой у партнёра не должен ронять ни опрос, ни согласование."""
+    сбой у партнёра не должен ронять ни опрос, ни согласование.
+
+    `holding_token_lock=True` — вызывающий код уже держит `_token_lock` (это Login
+    внутри get_token): сброс кэша токена при 401/403 тогда идёт БЕЗ повторного захвата
+    лока (`threading.Lock` не реентерабелен — иначе дедлок на этой же строке). Из
+    запросов к заказам (после get_token, лок уже отпущен) лок берём — это безопасно
+    и не даёт свежему токену другого потока быть затёртым нашим устаревшим мнением."""
     request = urllib.request.Request(
         url, data=body.encode("utf-8"),
         headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": action})
@@ -176,11 +182,12 @@ def _call(url: str, action: str, body: str) -> str | None:
         # он ещё не истёк) — сбрасываем кэш, чтобы следующий вызов получил новый токен,
         # а не бился в ту же стену до перезапуска сервера
         if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403):
-            # без блокировки: это просто сброс на None (атомарно под GIL), а взятие
-            # _token_lock здесь же — прямой дедлок, если 401 пришёл на сам Login,
-            # который вызывается из get_token уже ПОД этим локом
             global _token
-            _token = None
+            if holding_token_lock:
+                _token = None
+            else:
+                with _token_lock:
+                    _token = None
         # в сообщении об ошибке — только имя метода и текст исключения urllib, без URL с
         # параметрами и уж тем более без пароля: он в body, а не в exc/URL
         log.warning("Демлинк не ответил (%s): %s", action.rsplit("/", 1)[-1], exc)
@@ -206,10 +213,19 @@ def get_token() -> str | None:
     </Login>
   </soap:Body>
 </soap:Envelope>"""
-        answer = _call(settings.CORTEOS_AUTH_URL, "http://corteos.ru/Login", body)
+        answer = _call(settings.CORTEOS_AUTH_URL, "http://corteos.ru/Login", body,
+                       holding_token_lock=True)
         if not answer:
+            log.warning("Демлинк вернул пустой ответ на Login")
             return None
-        root = ET.fromstring(answer)
+        # ответ мог быть не XML вовсе (страница ошибки прокси, обрезанное тело) — это не
+        # должно ронять исключением ни get_token, ни его вызывающих (fetch_reservation,
+        # list_changed_reserves зовут get_token ДО своей собственной защиты разбора)
+        try:
+            root = ET.fromstring(answer)
+        except ET.ParseError as exc:
+            log.warning("Ответ на Login не разобран: %s", exc)
+            return None
         value = _text(root, "TokenValue")
         if not value:
             log.warning("Партнёр не дал токен — проверьте CORTEOS_LOGIN/CORTEOS_PASSWORD")
@@ -221,7 +237,13 @@ def get_token() -> str | None:
         raw_valid = _text(root, "DateValid")
         if raw_valid:
             try:
-                valid_until = datetime.fromisoformat(raw_valid.replace("Z", ""))
+                parsed = datetime.fromisoformat(raw_valid.replace("Z", "+00:00"))
+                if parsed.tzinfo is not None:
+                    # партнёр вправе прислать смещение пояса (+03:00) — приводим к местному
+                    # наивному времени (как datetime.now()), иначе сравнение "_token[1] >
+                    # datetime.now()" упадёт TypeError'ом (aware нельзя сравнить с naive)
+                    parsed = parsed.astimezone().replace(tzinfo=None)
+                valid_until = parsed
             except ValueError:
                 log.warning("Не разобрали DateValid=%r от партнёра — используем расчётный срок", raw_valid)
         # обновляем чуть раньше срока, чтобы не попасть в момент истечения
@@ -247,6 +269,7 @@ def fetch_reservation(id_reserve: int = 0, id_complex: int = 0) -> ParsedReserva
     answer = _call(settings.CORTEOS_ORDERS_URL,
                    "http://www.corteos.ru/GetReservationDetailsV3", body)
     if not answer:
+        log.warning("Демлинк вернул пустой ответ на GetReservationDetailsV3")
         return None
     try:
         return parse_reservation(answer)
@@ -276,6 +299,7 @@ def list_changed_reserves(hours: int = 24) -> list[int]:
     answer = _call(settings.CORTEOS_ORDERS_URL,
                    "http://www.corteos.ru/GetReservesStateChangeList", body)
     if not answer:
+        log.warning("Демлинк вернул пустой ответ на GetReservesStateChangeList")
         return []
     try:
         root = ET.fromstring(answer)
