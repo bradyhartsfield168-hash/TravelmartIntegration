@@ -81,15 +81,20 @@ def parse_reservation(xml_text: str) -> ParsedReservation:
     result.trip_number = _attr(root, "id_ComplexReserve") or _text(root, "id_ComplexReserve")
 
     fact = BookingFact(trip_number=result.trip_number)
-    nights = 0
+    # сумма билетов копится отдельно от fact: None, пока цена не встретилась ни разу —
+    # иначе отсутствующий <Price> даёт 0.0, а apply_booking_fact считает 0.0 настоящей
+    # ценой (в отличие от None) и молча затирает плановую сумму, введённую сотрудником.
+    transport_cost_sum: float | None = None
     for reserve in _children(root, "ReservationModelV3"):
-        kind = int(_text(reserve, "id_ReserveType") or 0)
+        # мусор/нечисло в id_ReserveType не должен ронять весь разбор — как и в _num
+        kind = int(_num(_text(reserve, "id_ReserveType")) or 0)
         start, end = _date(_text(reserve, "DateStart")), _date(_text(reserve, "DateEnd"))
         price = _num(_text(reserve, "Price"))
 
         if kind in RESERVE_TRANSPORT:
             fact.transport_type = RESERVE_TRANSPORT[kind]
-            fact.transport_cost = (fact.transport_cost or 0) + (price or 0)
+            if price is not None:
+                transport_cost_sum = (transport_cost_sum or 0) + price
             segments = _children(reserve, "TransportSegmentV3")
             if segments:
                 first = segments[0]
@@ -100,15 +105,22 @@ def parse_reservation(xml_text: str) -> ParsedReservation:
                 fact.date_departure = _date(_text(first, "DepartureDate")) or start
                 fact.date_arrival = _date(_text(segments[-1], "ArrivalDate")) or end
         elif kind == RESERVE_HOTEL:
-            if start and end:
-                nights = max((end - start).days, 1)
+            # сутки — только этого заказа: не переживают между итерациями цикла
+            nights = max((end - start).days, 1) if (start and end) else 0
             hotel_city = _text(reserve, "HotelCity")
             if hotel_city and not fact.destination_city:
                 fact.destination_city = hotel_city
             if price:
                 # лимит на проживание считается ЗА СУТКИ, а партнёр отдаёт сумму за всё
                 fact.accommodation_cost = round(price / (nights or 1), 2)
+            # заказ «только отель» без билетов остаётся без дат командировки — транспорт
+            # точнее (даты по вокзалу/аэропорту), поэтому отель лишь подстраховывает
+            if not fact.date_departure:
+                fact.date_departure = start
+            if not fact.date_arrival:
+                fact.date_arrival = end
 
+    fact.transport_cost = transport_cost_sum
     result.fact = fact
     result.pdfs = _extract_pdfs(root)
     return result
@@ -117,13 +129,17 @@ def parse_reservation(xml_text: str) -> ParsedReservation:
 def _extract_pdfs(root) -> list[tuple[str, bytes]]:
     """Достаёт билеты из поля Files: содержимое лежит в base64."""
     out: list[tuple[str, bytes]] = []
+    seen: dict[str, int] = {}  # счётчик повторов базового имени — для уникальности на диске
     for i, container in enumerate(_children(root, "FileContainer"), start=1):
         payload = _text(container, "FileBase64")
         if not payload:
             continue
         extension = (_text(container, "FileExtension") or "pdf").lstrip(".")
         caption = _text(container, "Caption") or f"Билет {i}"
-        name = re.sub(r'[\\/:*?"<>|]', "_", caption)[:80] + f".{extension}"
+        base = re.sub(r'[\\/:*?"<>|]', "_", caption)[:80]
+        seen[base] = seen.get(base, 0) + 1
+        # первое вложение с таким именем — как раньше, повторные — с суффиксом
+        name = f"{base}_{seen[base]}.{extension}" if seen[base] > 1 else f"{base}.{extension}"
         try:
             out.append((name, base64.b64decode(payload)))
         except Exception:
