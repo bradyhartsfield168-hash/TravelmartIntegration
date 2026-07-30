@@ -22,7 +22,7 @@ SAMPLE = (Path(__file__).parent / "tests_data" / "corteos" / "reservation_v3.xml
 
 print("\n=== 1. Разбор ответа заказа ===")
 r = parse_reservation(SAMPLE)
-check("наш номер заявки вернулся", r.outer_id == "MFO-42", f"получено {r.outer_id!r}")
+check("наш номер заявки вернулся", r.outer_id == "42", f"получено {r.outer_id!r}")
 check("их номер командировки сохранён", r.trip_number == "7781234", f"получено {r.trip_number!r}")
 check("дата выезда", r.fact.date_departure == date(2026, 8, 10), f"получено {r.fact.date_departure}")
 check("дата возвращения", r.fact.date_arrival == date(2026, 8, 12), f"получено {r.fact.date_arrival}")
@@ -32,6 +32,11 @@ check("класс", r.fact.transport_class == "купе", f"получено {r.
 check("стоимость билетов", r.fact.transport_cost == 11800, f"получено {r.fact.transport_cost}")
 check("проживание за сутки", r.fact.accommodation_cost == 7200, f"получено {r.fact.accommodation_cost}")
 check("билеты вытащены", len(r.pdfs) == 2, f"получено {len(r.pdfs)}")
+_names = " ".join(name for name, _ in r.pdfs)
+check("скан паспорта в папку заявки не попал", "Паспорт" not in _names, _names)
+check("ваучер отеля не считается билетом", "Ваучер" not in _names, _names)
+check("билет, отданный дважды (у поездки и у заказа), не задвоился",
+      len({name for name, _ in r.pdfs}) == 2, _names)
 check("имя файла осмысленное", r.pdfs and r.pdfs[0][0].endswith(".pdf"), f"получено {r.pdfs[:1]}")
 check("содержимое раскодировано", r.pdfs and r.pdfs[0][1].startswith(b"%PDF"), "не PDF")
 
@@ -401,15 +406,9 @@ for rec in (dep_after, arr_after):
         Path(rec.path).unlink(missing_ok=True)
 db.query(Request).filter(Request.id == closed_id).delete(); db.commit()
 
-print("\n=== 3c. Несопоставленные брони без обоих номеров не схлопываются в одно письмо ===")
-anon1 = ParsedReservation(outer_id=None, trip_number=None, fact=BookingFact())
-apply_reservation(db, anon1)
-mid3 = db.scalar(select(Notification).order_by(Notification.id.desc()))
-anon2 = ParsedReservation(outer_id=None, trip_number=None, fact=BookingFact())
-apply_reservation(db, anon2)
-after3 = db.scalar(select(Notification).order_by(Notification.id.desc()))
-check("бронь без обоих номеров — письмо не проглатывается дедупом",
-      mid3 is not None and after3 is not None and after3.id != mid3.id)
+# Прежняя проверка «бронь без обоих номеров шлёт письмо каждый раз» закрепляла неверное
+# поведение: разбор без данных заказа и без номеров — это сбой партнёра, а не бронь.
+# Правильное поведение проверяется ниже, в разделе 7.
 
 db.query(Request).filter(Request.id == req_id).delete(); db.commit()
 
@@ -477,5 +476,153 @@ settings.CORTEOS_GROUP_KEY = ""
 settings.CORTEOS_GROUP_ID = 0
 settings.CORTEOS_PORTAL_URL = ""
 
+print("\n=== 5. Список изменений: id_Reserve — атрибут, а не тег ===")
+# Образец ответа GetReservesStateChangeList (см. tests_data/corteos/state_changes.xml).
+# Пока номер читался вложенным тегом, список всегда выходил пустым — фоновый опрос
+# не находил ничего и молчал об этом.
+CHANGES_SAMPLE = (Path(__file__).parent / "tests_data" / "corteos" / "state_changes.xml").read_text(encoding="utf-8")
+settings.CORTEOS_ENABLED = True
+settings.CORTEOS_LOGIN = "test@example.ru"
+corteos._token = ("TOKEN", datetime.now() + timedelta(hours=1))
+corteos._call = lambda *a, **k: CHANGES_SAMPLE
+try:
+    changed = corteos.list_changed_reserves()
+    reserves = [num for _, num in changed]
+    check("номера изменившихся заказов прочитаны из атрибутов", reserves == [5550001, 5550002],
+          f"получено {changed!r}")
+    check("у каждого изменения есть свой ключ (для отсева уже обработанных)",
+          len({key for key, _ in changed}) == 2, f"получено {changed!r}")
+except Exception as exc:
+    check("номера изменившихся заказов прочитаны из атрибутов", False, f"упало: {exc!r}")
+corteos._call = _orig_call
+corteos._token = None
+
+print("\n=== 6. Класс билета партнёра приводится к нашим словам ===")
+from app.integrations.corteos import normalize_class
+from app.services.limits import check_limits
+from app.models.models import Employee
+
+for raw, expect in [("Плацкартный", "плацкарт"), ("Купейный", "купе"), ("Economy", "эконом"),
+                    ("Эконом класс", "эконом"), ("Business", "бизнес"), ("СВ", "св")]:
+    try:
+        got = normalize_class(raw)
+    except Exception as exc:
+        got = f"упало: {exc!r}"
+    check(f"класс «{raw}» → «{expect}»", got == expect, f"получено {got!r}")
+
+XML_CLASS = SAMPLE.replace("<TransportCategoryName>Купе</TransportCategoryName>",
+                           "<TransportCategoryName>Плацкартный</TransportCategoryName>")
+check("класс из ответа партнёра нормализован при разборе",
+      parse_reservation(XML_CLASS).fact.transport_class == "плацкарт",
+      f"получено {parse_reservation(XML_CLASS).fact.transport_class!r}")
+
+# Законная дешёвая бронь не должна выглядеть превышением из-за чужого слова.
+res_pl = check_limits(category=Employee.CAT_STAFF, destination_city="Казань",
+                      transport_type="ж/д", transport_class=normalize_class("Плацкартный"))
+check("плацкарт у рядового сотрудника — в пределах лимита", res_pl["overall"] == "within",
+      res_pl["overall"])
+# По-настоящему незнакомое слово: не «превышение», а «проверьте вручную».
+res_unknown = check_limits(category=Employee.CAT_STAFF, destination_city="Казань",
+                           transport_type="ж/д", transport_class="Вагон-салон")
+check("незнакомый класс — не превышение, а вопрос человеку",
+      res_unknown["overall"] == "insufficient", res_unknown["overall"])
+check("незнакомый класс виден в самой строке проверки",
+      any("Вагон-салон" in (line.get("note") or "") for line in res_unknown["lines"]),
+      str(res_unknown["lines"]))
+
+print("\n=== 7. Ответ партнёра с ошибкой — это сбой, а не бронь ===")
+# По контракту у ответа есть поле Errors, а данных заказа может не быть вовсе.
+# Раньше это превращалось в «бронь без номеров» и в письмо администраторам каждый цикл.
+ERROR_RESPONSE = """<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <GetReservationDetailsV3Response xmlns="http://www.corteos.ru/">
+      <GetReservationDetailsV3Result>
+        <Errors><string>Reserve not found</string></Errors>
+      </GetReservationDetailsV3Result>
+    </GetReservationDetailsV3Response>
+  </soap:Body>
+</soap:Envelope>"""
+corteos._token = ("TOKEN", datetime.now() + timedelta(hours=1))
+corteos._call = lambda *a, **k: ERROR_RESPONSE
+before_err = db.scalar(select(Notification).order_by(Notification.id.desc()))
+got_err = corteos.fetch_reservation(id_reserve=1)
+check("ответ с ошибкой не превращается в бронь", got_err is None, f"получено {got_err!r}")
+after_err = db.scalar(select(Notification).order_by(Notification.id.desc()))
+check("на сбой партнёра письмо администраторам не уходит",
+      (before_err is None and after_err is None) or after_err.id == before_err.id)
+corteos._call = _orig_call
+corteos._token = None
+
+print("\n=== 8. Опрос: поездка применяется один раз и целиком ===")
+import app.services.booking_sync as bs
+
+settings.CORTEOS_ENABLED = True
+_bs_list, _bs_fetch, _bs_apply = (corteos.list_changed_reserves, corteos.fetch_reservation,
+                                  bs.apply_reservation)
+fetched: list[tuple[int, int]] = []
+applied: list = []
+
+def _fake_fetch(id_reserve=0, id_complex=0):
+    fetched.append((id_reserve, id_complex))
+    return ParsedReservation(outer_id="42", trip_number="7781234",
+                             fact=BookingFact(trip_number="7781234"), reserves=2)
+
+# два заказа (билеты и отель) ОДНОЙ поездки в одном проходе
+corteos.list_changed_reserves = lambda *a, **k: [("900001", 5550001), ("900002", 5550002)]
+corteos.fetch_reservation = _fake_fetch
+bs.apply_reservation = lambda _db, parsed: (applied.append(parsed) or
+                                            {"matched": True, "request_id": 42, "applied": True})
+try:
+    bs._seen_changes.clear()
+    bs.poll_and_apply(db)
+    check("два заказа одной поездки применены ОДИН раз", len(applied) == 1, f"применений {len(applied)}")
+    check("поездка запрошена целиком (по номеру командировки)", (0, 7781234) in fetched, str(fetched))
+    fetched.clear(); applied.clear()
+    bs.poll_and_apply(db)
+    check("уже обработанные изменения во втором проходе не перезапрашиваются",
+          fetched == [] and applied == [], f"запросов {fetched}, применений {len(applied)}")
+
+    # Сбой на одной брони не должен срывать остальные (находка ревью).
+    def _boom(_db, parsed):
+        applied.append(parsed)
+        if parsed.trip_number == "111":
+            raise RuntimeError("партнёр прислал ерунду")
+        return {"matched": True, "request_id": 1, "applied": True}
+
+    def _fetch_two(id_reserve=0, id_complex=0):
+        fetched.append((id_reserve, id_complex))
+        num = "111" if id_reserve == 1 or id_complex == 111 else "222"
+        return ParsedReservation(outer_id="42", trip_number=num,
+                                 fact=BookingFact(trip_number=num), reserves=1)
+
+    bs.apply_reservation = _boom
+    corteos.fetch_reservation = _fetch_two
+    corteos.list_changed_reserves = lambda *a, **k: [("c1", 1), ("c2", 2)]
+    bs._seen_changes.clear(); fetched.clear(); applied.clear()
+    bs.poll_and_apply(db)
+    check("сбой на одной брони не срывает обработку остальных", len(applied) == 2,
+          f"обработано {len(applied)}")
+finally:
+    corteos.list_changed_reserves, corteos.fetch_reservation = _bs_list, _bs_fetch
+    bs.apply_reservation = _bs_apply
+    bs._seen_changes.clear()
+settings.CORTEOS_ENABLED = False
+
+print("\n=== 9. Переход без почты сотрудника не создаётся ===")
+# Иначе сессия у поставщика открылась бы под служебной учёткой портала.
+settings.CORTEOS_ENABLED = True
+settings.CORTEOS_GROUP_KEY = "secret-key"
+settings.CORTEOS_PORTAL_URL = "https://demo.corteos.ru"
+corteos._call = lambda *a, **k: SET_RESPONSE
+no_mail = _FakeReq("ж/д"); no_mail.employee_email = ""
+check("нет почты командируемого — ссылки нет, наружу не ходим",
+      build_sso_link(no_mail) is None, str(build_sso_link(no_mail)))
+corteos._call = _orig_call
+settings.CORTEOS_ENABLED = False
+settings.CORTEOS_GROUP_KEY = ""
+settings.CORTEOS_PORTAL_URL = ""
+
+db.close()
 print(f"\nИтого: OK={ok}, FAIL={fail}")
 sys.exit(1 if fail else 0)

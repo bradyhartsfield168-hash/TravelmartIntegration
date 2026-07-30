@@ -110,18 +110,63 @@ def apply_reservation(db: Session, parsed: ParsedReservation) -> dict:
             "applied": True, "reason": ""}
 
 
+# Изменения, которые уже разобрали. Партнёр показывает окно в сутки, а опрашиваем мы раз
+# в пять минут — без этой отметки одно и то же изменение перезапрашивалось бы ~288 раз.
+# ponytail: отметка живёт только в памяти процесса — после перезапуска сутки изменений
+# пройдут заново. Это безвредно (apply_booking_fact ловит повтор по отпечатку), а окно
+# в сутки оставлено намеренно: оно же и страховка на случай простоя сервера.
+_seen_changes: set[str] = set()
+
+
 def poll_and_apply(db: Session) -> dict:
-    """Фоновая операция: спросить об изменениях и применить всё, что нашлось."""
+    """Фоновая операция: спросить об изменениях и применить всё, что нашлось.
+
+    Одна поездка применяется ОДИН раз и ЦЕЛИКОМ: билеты и отель приезжают разными
+    заказами, а факт (сумма, лимиты, отпечаток) должен собираться по ним вместе — иначе
+    каждый заказ обнулял бы пояснение сотрудника и заново слал письма о превышении,
+    а в факте оставалась бы стоимость только последнего заказа.
+    """
     summary = {"checked": 0, "matched": 0, "unmatched": 0}
     if not settings.CORTEOS_ENABLED:
         return summary
-    for id_reserve in corteos.list_changed_reserves():
+
+    changes = corteos.list_changed_reserves()
+    trips: list[str] = []       # номера командировок, которые надо забрать целиком
+    single: list = []           # заказы без номера командировки — применяем как есть
+    for key, id_reserve in changes:
+        if key in _seen_changes:
+            continue
         parsed = corteos.fetch_reservation(id_reserve=id_reserve)
         if not parsed:
-            continue
+            continue            # сбой партнёра: ключ не отмечаем — спросим в следующий проход
+        _seen_changes.add(key)
+        # ponytail: возможно, ответ по одному заказу УЖЕ содержит всю поездку — тогда
+        # второй запрос ниже лишний. Проверить в первый день с живым доступом: пришло ли
+        # в Reserves больше одного заказа; если да — брать parsed напрямую.
+        if parsed.trip_number and parsed.trip_number.isdigit():
+            if parsed.trip_number not in trips:
+                trips.append(parsed.trip_number)
+        else:
+            single.append(parsed)
+
+    for trip in trips:
+        whole = corteos.fetch_reservation(id_complex=int(trip))
+        if whole:
+            single.append(whole)
+
+    for parsed in single:
         summary["checked"] += 1
-        result = apply_reservation(db, parsed)
+        try:
+            result = apply_reservation(db, parsed)
+        except Exception:
+            # сбой на одной брони не должен срывать остальные в этом же проходе
+            log.exception("Бронь %s не применена", parsed.trip_number or parsed.outer_id)
+            db.rollback()
+            continue
         summary["matched" if result["matched"] else "unmatched"] += 1
+
+    # отметку держим ровно по тому, что партнёр ещё показывает, — набор не растёт без конца
+    _seen_changes.intersection_update(key for key, _ in changes)
     if summary["checked"]:
         log.info("Опрос поставщика: %s", summary)
     return summary

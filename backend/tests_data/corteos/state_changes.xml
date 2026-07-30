@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Образец ответа GetReservesStateChangeList. Главное здесь: по контракту
+     (docs/corteos_wsdl/endcustomer.wsdl, тип StableSimpleReserveStateChanges) номер
+     заказа id_Reserve — АТРИБУТ узла, а вложенным тегом лежит только id_Change. -->
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <GetReservesStateChangeListResponse xmlns="http://www.corteos.ru/">
+      <GetReservesStateChangeListResult>
+        <Trace ResponseDate="2026-08-01T09:00:00" SessionID="abc" />
+        <ResponseDetails>
+          <StableSimpleReserveStateChanges id_Reserve="5550001" id_ReserveState="4"
+              id_PreviousState="2" IsManual="false" DateChanged="2026-08-01T08:41:00"
+              id_ReserveType="2" id_CurrentState="4" BookerEmail="employee@medfarmu.ru"
+              id_ClientBooker="101" id_ClientGroup="5">
+            <id_Change>900001</id_Change>
+          </StableSimpleReserveStateChanges>
+          <StableSimpleReserveStateChanges id_Reserve="5550002" id_ReserveState="4"
+              id_PreviousState="2" IsManual="false" DateChanged="2026-08-01T08:42:00"
+              id_ReserveType="3" id_CurrentState="4" BookerEmail="employee@medfarmu.ru"
+              id_ClientBooker="101" id_ClientGroup="5">
+            <id_Change>900002</id_Change>
+          </StableSimpleReserveStateChanges>
+        </ResponseDetails>
+      </GetReservesStateChangeListResult>
+    </GetReservesStateChangeListResponse>
+  </soap:Body>
+</soap:Envelope>

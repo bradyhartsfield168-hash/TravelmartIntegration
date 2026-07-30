@@ -4,19 +4,38 @@
     <GetReservationDetailsV3Response xmlns="http://www.corteos.ru/">
       <GetReservationDetailsV3Result>
         <Result Name="Командировка" id_ComplexReserve="7781234" State="finished">
-          <OuterId>MFO-42</OuterId>
+          <!-- OuterId — ровно то, что портал отправляет при переходе: номер заявки числом
+               (см. build_sso_link). Любой префикс здесь означал бы, что сопоставление
+               по этому номеру не сработает никогда. -->
+          <OuterId>42</OuterId>
           <Files>
             <FileContainer>
               <Caption>Билет Москва - Санкт-Петербург</Caption>
               <FileExtension>pdf</FileExtension>
               <FileBase64>JVBERi0xLjQK</FileBase64>
+              <IsTravellerDocument>false</IsTravellerDocument>
+              <id_File>4001</id_File>
+              <id_FileType>1</id_FileType>
               <TickNum>71234567890123</TickNum>
             </FileContainer>
             <FileContainer>
               <Caption>Билет Санкт-Петербург - Москва</Caption>
               <FileExtension>pdf</FileExtension>
               <FileBase64>JVBERi0xLjQK</FileBase64>
+              <IsTravellerDocument>false</IsTravellerDocument>
+              <id_File>4002</id_File>
+              <id_FileType>1</id_FileType>
               <TickNum>71234567890124</TickNum>
+            </FileContainer>
+            <!-- Скан паспорта сотрудника: в папку заявки его класть нельзя — её видят
+                 руководитель отдела и HR. -->
+            <FileContainer>
+              <Caption>Паспорт РФ Виноградов</Caption>
+              <FileExtension>pdf</FileExtension>
+              <FileBase64>JVBERi0xLjQK</FileBase64>
+              <IsTravellerDocument>true</IsTravellerDocument>
+              <id_File>4003</id_File>
+              <id_FileType>9</id_FileType>
             </FileContainer>
           </Files>
           <Reserves>
@@ -56,6 +75,19 @@
                   </TransportSegmentV3>
                 </SelectedTransport>
               </Transport>
+              <!-- Тот же билет, что и у поездки (id_File совпадает): партнёр отдаёт
+                   вложения и на уровне поездки, и на уровне заказа. -->
+              <Files>
+                <FileContainer>
+                  <Caption>Билет Москва - Санкт-Петербург</Caption>
+                  <FileExtension>pdf</FileExtension>
+                  <FileBase64>JVBERi0xLjQK</FileBase64>
+                  <IsTravellerDocument>false</IsTravellerDocument>
+                  <id_File>4001</id_File>
+                  <id_FileType>1</id_FileType>
+                  <TickNum>71234567890123</TickNum>
+                </FileContainer>
+              </Files>
             </ReservationModelV3>
             <ReservationModelV3>
               <id_Reserve>5550002</id_Reserve>
@@ -72,6 +104,17 @@
                   <RoomName>Стандарт</RoomName>
                 </SelectedHotel>
               </Hotel>
+              <!-- Ваучер на отель — не билет: в поля «отправление/прибытие» он не идёт. -->
+              <Files>
+                <FileContainer>
+                  <Caption>Ваучер Октябрьская</Caption>
+                  <FileExtension>pdf</FileExtension>
+                  <FileBase64>JVBERi0xLjQK</FileBase64>
+                  <IsTravellerDocument>false</IsTravellerDocument>
+                  <id_File>4004</id_File>
+                  <id_FileType>7</id_FileType>
+                </FileContainer>
+              </Files>
             </ReservationModelV3>
           </Reserves>
         </Result>

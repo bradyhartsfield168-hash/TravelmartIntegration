@@ -31,6 +31,28 @@ class ParsedReservation:
     trip_number: str | None = None    # их номер командировки — храним справочно
     fact: BookingFact = field(default_factory=BookingFact)
     pdfs: list[tuple[str, bytes]] = field(default_factory=list)
+    reserves: int = 0                 # сколько заказов пришло — 0 и без номеров = сбой партнёра
+    errors: list[str] = field(default_factory=list)   # поле Errors из их ответа
+
+
+# Слова партнёра → наши слова из справочника лимитов (services/limits.py). Без этого
+# законная дешёвая бронь («Плацкартный», «Economy») выглядела бы превышением: неизвестный
+# класс получал высший ранг. Незнакомое слово НЕ подгоняем — limits пометит его
+# «проверьте вручную» и запишет значение в журнал.
+CLASS_SYNONYMS = {
+    "плацкартный": "плацкарт", "общий": "сидячий", "сидячий вагон": "сидячий",
+    "купейный": "купе", "спальный": "св", "мягкий": "св", "sv": "св",
+    "economy": "эконом", "econom": "эконом", "comfort": "комфорт", "business": "бизнес",
+}
+
+
+def normalize_class(value: str | None) -> str | None:
+    """Класс билета в наших словах: «Плацкартный» → «плацкарт», «Эконом класс» → «эконом»."""
+    v = (value or "").strip().lower().replace("ё", "е")
+    for tail in (" класс", "-класс", " class"):
+        if v.endswith(tail):
+            v = v[:-len(tail)].strip()
+    return CLASS_SYNONYMS.get(v, v) or None
 
 
 def _text(node, tag: str) -> str | None:
@@ -87,7 +109,10 @@ def parse_reservation(xml_text: str) -> ParsedReservation:
     # иначе отсутствующий <Price> даёт 0.0, а apply_booking_fact считает 0.0 настоящей
     # ценой (в отличие от None) и молча затирает плановую сумму, введённую сотрудником.
     transport_cost_sum: float | None = None
-    for reserve in _children(root, "ReservationModelV3"):
+    reserves = _children(root, "ReservationModelV3")
+    result.reserves = len(reserves)
+    result.errors = _errors(root)
+    for reserve in reserves:
         # мусор/нечисло в id_ReserveType не должен ронять весь разбор — как и в _num
         kind = int(_num(_text(reserve, "id_ReserveType")) or 0)
         start, end = _date(_text(reserve, "DateStart")), _date(_text(reserve, "DateEnd"))
@@ -101,9 +126,8 @@ def parse_reservation(xml_text: str) -> ParsedReservation:
             if segments:
                 first = segments[0]
                 fact.destination_city = _text(first, "DestinationName")
-                # класс приводим к нашим словам: у нас «купе», у них «Купе»
-                category = _text(first, "TransportCategoryName")
-                fact.transport_class = category.lower() if category else None
+                # класс приводим к нашим словам: у нас «купе», у них «Купейный»
+                fact.transport_class = normalize_class(_text(first, "TransportCategoryName"))
                 fact.date_departure = _date(_text(first, "DepartureDate")) or start
                 fact.date_arrival = _date(_text(segments[-1], "ArrivalDate")) or end
         elif kind == RESERVE_HOTEL:
@@ -128,14 +152,46 @@ def parse_reservation(xml_text: str) -> ParsedReservation:
     return result
 
 
+def _errors(root) -> list[str]:
+    """Тексты из поля Errors: у одних методов это <string>, у других атрибут Text."""
+    out = []
+    for node in _children(root, "Errors"):
+        for el in node.iter():
+            for value in ((el.text or "").strip(), (el.get("Text") or "").strip()):
+                if value:
+                    out.append(value)
+    return out
+
+
 def _extract_pdfs(root) -> list[tuple[str, bytes]]:
-    """Достаёт билеты из поля Files: содержимое лежит в base64."""
+    """Достаёт БИЛЕТЫ из поля Files: содержимое лежит в base64.
+
+    Отсеиваем лишнее, иначе в папке заявки (её видят руководитель отдела и HR) окажется
+    скан паспорта сотрудника, а лишние файлы ещё и ломают раскладку «отправление/прибытие»:
+      • IsTravellerDocument=true — документы путешественника (паспорт, виза) не наши;
+      • одно и то же вложение партнёр отдаёт и у поездки, и у заказа — дедуп по id_File;
+      • если хоть у одного файла есть номер билета (TickNum) — берём только такие,
+        отбрасывая ваучеры и счета.
+    ponytail: точного справочника id_FileType у нас нет — фильтруем по TickNum и признаку
+    документа. В первый день с живым доступом свериться: чем помечены ж/д билеты
+    и появляется ли у них TickNum (если нет — правило «только с TickNum» отключить).
+    """
     out: list[tuple[str, bytes]] = []
     seen: dict[str, int] = {}  # счётчик повторов базового имени — для уникальности на диске
-    for i, container in enumerate(_children(root, "FileContainer"), start=1):
+    seen_files: set[str] = set()
+    containers = [c for c in _children(root, "FileContainer")
+                  if (_text(c, "IsTravellerDocument") or "").lower() != "true"]
+    if any(_text(c, "TickNum") for c in containers):
+        containers = [c for c in containers if _text(c, "TickNum")]
+    for i, container in enumerate(containers, start=1):
         payload = _text(container, "FileBase64")
         if not payload:
             continue
+        # ключ повтора: номер файла у партнёра, а если его нет — подпись и само содержимое
+        key = _text(container, "id_File") or f"{_text(container, 'Caption')}|{payload[:200]}"
+        if key in seen_files:
+            continue
+        seen_files.add(key)
         extension = (_text(container, "FileExtension") or "pdf").lstrip(".")
         caption = _text(container, "Caption") or f"Билет {i}"
         base = re.sub(r'[\\/:*?"<>|]', "_", caption)[:80]
@@ -154,21 +210,16 @@ def _extract_pdfs(root) -> list[tuple[str, bytes]]:
 # сервере — лишняя боль при переносе. Тот же подход, что у клиента 1С.
 import urllib.error
 import urllib.request
-from threading import Lock
+from threading import RLock
 
 _token: tuple[str, datetime] | None = None   # (значение, до какого времени годен)
-_token_lock = Lock()
+# RLock, а не Lock: сброс кэша при 401 бывает и изнутри get_token, который лок уже держит.
+_token_lock = RLock()
 
 
-def _call(url: str, action: str, body: str, *, holding_token_lock: bool = False) -> str | None:
+def _call(url: str, action: str, body: str) -> str | None:
     """Отправляет запрос и возвращает ответ. Ошибка — не исключение наружу, а None:
-    сбой у партнёра не должен ронять ни опрос, ни согласование.
-
-    `holding_token_lock=True` — вызывающий код уже держит `_token_lock` (это Login
-    внутри get_token): сброс кэша токена при 401/403 тогда идёт БЕЗ повторного захвата
-    лока (`threading.Lock` не реентерабелен — иначе дедлок на этой же строке). Из
-    запросов к заказам (после get_token, лок уже отпущен) лок берём — это безопасно
-    и не даёт свежему токену другого потока быть затёртым нашим устаревшим мнением."""
+    сбой у партнёра не должен ронять ни опрос, ни согласование."""
     request = urllib.request.Request(
         url, data=body.encode("utf-8"),
         headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": action})
@@ -183,11 +234,8 @@ def _call(url: str, action: str, body: str, *, holding_token_lock: bool = False)
         # а не бился в ту же стену до перезапуска сервера
         if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403):
             global _token
-            if holding_token_lock:
+            with _token_lock:
                 _token = None
-            else:
-                with _token_lock:
-                    _token = None
         # в сообщении об ошибке — только имя метода и текст исключения urllib, без URL с
         # параметрами и уж тем более без пароля: он в body, а не в exc/URL
         log.warning("Демлинк не ответил (%s): %s", action.rsplit("/", 1)[-1], exc)
@@ -213,8 +261,7 @@ def get_token() -> str | None:
     </Login>
   </soap:Body>
 </soap:Envelope>"""
-        answer = _call(settings.CORTEOS_AUTH_URL, "http://corteos.ru/Login", body,
-                       holding_token_lock=True)
+        answer = _call(settings.CORTEOS_AUTH_URL, "http://corteos.ru/Login", body)
         if not answer:
             log.warning("Демлинк вернул пустой ответ на Login")
             return None
@@ -272,14 +319,25 @@ def fetch_reservation(id_reserve: int = 0, id_complex: int = 0) -> ParsedReserva
         log.warning("Демлинк вернул пустой ответ на GetReservationDetailsV3")
         return None
     try:
-        return parse_reservation(answer)
+        parsed = parse_reservation(answer)
     except ET.ParseError as exc:
         log.warning("Ответ партнёра не разобран: %s", exc)
         return None
+    if not parsed.reserves and not parsed.outer_id and not parsed.trip_number:
+        # У ответа есть поле Errors, а данных заказа может не быть вовсе — это сбой на их
+        # стороне, а не бронь. Раньше такой разбор уезжал дальше «бронью без номеров»
+        # и каждый цикл опроса слал письмо администраторам.
+        log.warning("Пустой ответ партнёра на GetReservationDetailsV3 (заказ %s, поездка %s)%s",
+                    id_reserve, id_complex,
+                    ": " + "; ".join(parsed.errors) if parsed.errors else "")
+        return None
+    return parsed
 
 
-def list_changed_reserves(hours: int = 24) -> list[int]:
-    """Номера заказов, у которых за последние `hours` менялось состояние."""
+def list_changed_reserves(hours: int = 24) -> list[tuple[str, int]]:
+    """Изменения состояния заказов за последние `hours`: пары (ключ изменения, № заказа).
+
+    Ключ нужен вызывающему, чтобы не разбирать одно и то же изменение в каждом проходе."""
     token = get_token()
     if not token:
         return []
@@ -306,12 +364,18 @@ def list_changed_reserves(hours: int = 24) -> list[int]:
     except ET.ParseError as exc:
         log.warning("Список изменений не разобран: %s", exc)
         return []
-    numbers = []
+    changes: list[tuple[str, int]] = []
     for change in _children(root, "StableSimpleReserveStateChanges"):
-        value = _text(change, "id_Reserve")
-        if value and value.isdigit() and int(value) not in numbers:
-            numbers.append(int(value))
-    return numbers
+        # по контракту (endcustomer.wsdl, тип StableSimpleReserveStateChanges) id_Reserve —
+        # АТРИБУТ узла; вложенным тегом лежит только id_Change. Пока номер читался тегом,
+        # список изменений всегда выходил пустым и опрос молча не находил ничего.
+        value = (change.get("id_Reserve") or "").strip()
+        if not value.isdigit():
+            continue
+        # ключ изменения: их id_Change, а если его нет — номер заказа и время изменения
+        key = _text(change, "id_Change") or f"{value}@{change.get('DateChanged') or ''}"
+        changes.append((key, int(value)))
+    return changes
 
 
 # --- Переход сотрудника к поставщику -----------------------------------------
@@ -331,7 +395,7 @@ def list_changed_reserves(hours: int = 24) -> list[int]:
 
 def build_sso_request(outer_id: str, origin: str, destination: str,
                       date_start: date, date_end: date,
-                      employee_name: str, employee_email: str | None) -> str:
+                      employee_name: str, employee_email: str) -> str:
     """Собирает запрос на создание перехода. Вынесено отдельно, чтобы проверять
     сборку без обращения к партнёру.
 
@@ -369,7 +433,7 @@ def build_sso_request(outer_id: str, origin: str, destination: str,
         </Persons>
         <AccountDetails id_Group="{settings.CORTEOS_GROUP_ID}"
                         GroupSecurityKey={_xml_attr(settings.CORTEOS_GROUP_KEY)}
-                        Email={_xml_attr(employee_email or settings.CORTEOS_LOGIN)}/>
+                        Email={_xml_attr(employee_email)}/>
       </request>
     </Set>
   </soap:Body>
@@ -381,7 +445,22 @@ def build_sso_link(req) -> str | None:
     None — интеграция выключена, нет ключа группы или партнёр не ответил."""
     if req is None or not settings.CORTEOS_ENABLED or not settings.CORTEOS_GROUP_KEY:
         return None
+    if not (req.employee_email or "").strip():
+        # без почты командируемого переход открылся бы под служебной учёткой портала —
+        # чужая сессия у поставщика. Честнее отказать: карточка покажет «переход недоступен».
+        log.warning("Заявка %s: у командируемого нет почты — переход не создаём", req.id)
+        return None
+    if settings.CORTEOS_SSO_URL.lower().startswith("http://"):
+        # В запросе уходит ключ договора (GroupSecurityKey) открытым текстом. Демо-стенд
+        # партнёра живёт только на http, поэтому не запрещаем — но в бою это должно быть
+        # видно в журнале, а не тихо работать умолчанием.
+        log.warning("Переход к поставщику идёт по незащищённому http (%s): ключ договора "
+                    "передаётся открыто — запросите у партнёра https-адрес",
+                    settings.CORTEOS_SSO_URL)
     body = build_sso_request(
+        # Точка отправления зашита: компания московская, все командировки считаются
+        # «из Москвы» — то же допущение уже сделано в проверке лимитов (origin_city
+        # по умолчанию «Москва»). Появятся региональные сотрудники — брать из справочника.
         outer_id=str(req.id), origin="Москва", destination=req.destination_city,
         date_start=req.date_start, date_end=req.date_end,
         employee_name=req.employee_name, employee_email=req.employee_email)

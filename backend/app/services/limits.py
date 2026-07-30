@@ -11,7 +11,27 @@
 Проживание считается ПО МЕСТУ НАЗНАЧЕНИЯ: в Москву → лимит «МСК»; из Москвы в регион → «Регионы».
 На старте — только РФ (загран отложен).
 """
+import logging
+
 from app.models.models import Employee
+
+log = logging.getLogger("portal.limits")
+
+
+def _class_line(item: str, raw: str, rank_table: dict, ceiling: str) -> dict:
+    """Строка проверки класса. Незнакомое слово — НЕ превышение, а вопрос человеку:
+    источники пишут по-своему («Плацкартный», «Economy»), и молчаливое «превышение»
+    останавливало бы законную дешёвую бронь. Само значение обязательно видно в строке
+    и в журнале — иначе разбираться не с чем."""
+    value = (raw or "").strip().lower()
+    if value not in rank_table:
+        log.warning("Неизвестный класс билета %r — проверка отдана человеку", raw)
+        return {"item": item, "value": raw, "limit": f"не выше «{ceiling}»", "status": "unknown",
+                "note": f"Класс «{raw}» портал не знает — проверьте вручную."}
+    ok = rank_table[value] <= rank_table[ceiling]
+    return {"item": item, "value": raw, "limit": f"не выше «{ceiling}»",
+            "status": "ok" if ok else "exceeded",
+            "note": "" if ok else "Класс выше разрешённого."}
 
 # Классы транспорта по «уровню комфорта» (проверяем, что не выше разрешённого потолка).
 AIR_RANK = {"эконом": 1, "комфорт": 2, "бизнес": 3}
@@ -91,13 +111,9 @@ def check_limits(*, category: str, destination_city: str,
                           "note": "Класс не указан — проверьте вручную."})
             statuses.append("unknown")
         else:
-            rank = AIR_RANK.get(tclass, 99)
-            ok = rank <= AIR_RANK[norms["air_max"]]
-            lines.append({"item": "Класс авиабилета", "value": transport_class,
-                          "limit": f"не выше «{norms['air_max']}»",
-                          "status": "ok" if ok else "exceeded",
-                          "note": "" if ok else "Класс выше разрешённого."})
-            statuses.append("ok" if ok else "exceeded")
+            line = _class_line("Класс авиабилета", transport_class, AIR_RANK, norms["air_max"])
+            lines.append(line)
+            statuses.append(line["status"])
     elif "ж/д" in ttype or "жд" in ttype or "поезд" in ttype:
         if not tclass:
             lines.append({"item": "Класс ж/д билета", "value": "не указан",
@@ -105,13 +121,9 @@ def check_limits(*, category: str, destination_city: str,
                           "note": "Класс не указан — проверьте вручную."})
             statuses.append("unknown")
         else:
-            rank = RAIL_RANK.get(tclass, 99)
-            ok = rank <= RAIL_RANK[norms["rail_max"]]
-            lines.append({"item": "Класс ж/д билета", "value": transport_class,
-                          "limit": f"не выше «{norms['rail_max']}»",
-                          "status": "ok" if ok else "exceeded",
-                          "note": "" if ok else "Класс выше разрешённого."})
-            statuses.append("ok" if ok else "exceeded")
+            line = _class_line("Класс ж/д билета", transport_class, RAIL_RANK, norms["rail_max"])
+            lines.append(line)
+            statuses.append(line["status"])
 
         # Спецправило ж/д МСК↔СПб (сумма билетов)
         route_msk_spb = ((is_moscow(origin_city) and is_spb(destination_city))
