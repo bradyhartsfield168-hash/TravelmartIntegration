@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.models import Request, FileRecord, Stage
 from app.services.excel_service import STORAGE_DIR
+from app.services.pdf_service import attach_ticket_pdfs
 
 log = logging.getLogger("portal.mail")
 
@@ -201,39 +202,6 @@ def _match_request(db: Session, mail: ParsedMail) -> Request | None:
     return None
 
 
-def _attach_pdfs(db: Session, req: Request, pdfs: list[tuple[str, bytes]]) -> int:
-    """Сохраняет присланные PDF в папку заявки и заводит записи файлов.
-    Если ровно 2 билета — раскладывает по «отправление/прибытие» правилом маршрута."""
-    if not pdfs:
-        return 0
-    from app.services.pdf_service import analyze_pair, parse_ticket  # локальный импорт
-    from app.api.files import _safe_name, _replace_file_record
-
-    dirp = _request_dir(req.id)
-    saved_paths: list[Path] = []
-    for name, content in pdfs:
-        path = dirp / _safe_name(name)
-        path.write_bytes(content)
-        saved_paths.append(path)
-
-    if len(saved_paths) == 2:
-        dep, arr = saved_paths[0], saved_paths[1]
-        try:
-            # то же правило, что при ручной загрузке: какой билет «туда», какой «обратно»
-            pair = analyze_pair(str(saved_paths[0]), str(saved_paths[1]))
-            if not pair.outbound_is_first:
-                dep, arr = saved_paths[1], saved_paths[0]
-        except Exception as exc:
-            log.warning("Не разобрали пару билетов, оставляем в порядке получения: %s", exc)
-        _replace_file_record(db, req, FileRecord.PDF_DEPARTURE, dep, dep.name)
-        _replace_file_record(db, req, FileRecord.PDF_ARRIVAL, arr, arr.name)
-    else:
-        # нестандартное число вложений — сохраняем как «отправление», остальное просто в папке
-        _replace_file_record(db, req, FileRecord.PDF_DEPARTURE,
-                             saved_paths[0], saved_paths[0].name)
-    return len(saved_paths)
-
-
 def poll_and_attach(db: Session, mark_seen: bool = True) -> dict:
     """Основная фоновая операция: прочитать ящик и подставить номер+билеты в заявки.
     Возвращает сводку {matched, unmatched, attached_pdfs} для журнала."""
@@ -255,7 +223,7 @@ def poll_and_attach(db: Session, mark_seen: bool = True) -> dict:
             req.external_id = mail.trip_number
         if mail.budget and not req.budget:
             req.budget = mail.budget
-        attached += _attach_pdfs(db, req, mail.pdfs)
+        attached += attach_ticket_pdfs(db, req, mail.pdfs)
         db.add(req)
         matched += 1
         processed_uids.append(mail.uid)

@@ -17,6 +17,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
+from pathlib import Path
 
 import pdfplumber
 from fastapi import HTTPException, status
@@ -165,3 +166,41 @@ def analyze_pair(path_first: str, path_second: str) -> TripDates:
         passenger=outbound.passenger or inbound.passenger,
         outbound_is_first=(outbound is first),
     )
+
+
+def attach_ticket_pdfs(db, req, pdfs: list[tuple[str, bytes]]) -> int:
+    """Сохраняет присланные PDF в папку заявки и заводит записи файлов.
+    Если ровно 2 билета — раскладывает по «отправление/прибытие» правилом маршрута.
+
+    Общая для двух источников: чтение почты и данные от партнёра по API.
+    """
+    if not pdfs:
+        return 0
+    from app.models.models import FileRecord
+    from app.api.files import _safe_name, _replace_file_record
+    from app.services.excel_service import STORAGE_DIR   # тот же источник, что у mail_reader
+
+    dirp = STORAGE_DIR / "requests" / str(req.id)
+    dirp.mkdir(parents=True, exist_ok=True)
+    saved_paths: list[Path] = []
+    for name, content in pdfs:
+        path = dirp / _safe_name(name)
+        path.write_bytes(content)
+        saved_paths.append(path)
+
+    if len(saved_paths) == 2:
+        dep, arr = saved_paths[0], saved_paths[1]
+        try:
+            # то же правило, что при ручной загрузке: какой билет «туда», какой «обратно»
+            pair = analyze_pair(str(saved_paths[0]), str(saved_paths[1]))
+            if not pair.outbound_is_first:
+                dep, arr = saved_paths[1], saved_paths[0]
+        except Exception as exc:
+            log.warning("Не разобрали пару билетов, оставляем в порядке получения: %s", exc)
+        _replace_file_record(db, req, FileRecord.PDF_DEPARTURE, dep, dep.name)
+        _replace_file_record(db, req, FileRecord.PDF_ARRIVAL, arr, arr.name)
+    else:
+        # нестандартное число вложений — сохраняем как «отправление», остальное просто в папке
+        _replace_file_record(db, req, FileRecord.PDF_DEPARTURE,
+                             saved_paths[0], saved_paths[0].name)
+    return len(saved_paths)
