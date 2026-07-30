@@ -440,3 +440,23 @@ def add_fact_comment(request_id: int, data: FactCommentIn, db: Session = Depends
     db.commit()
     return {"ok": True, "fact_over_limit_comment": req.fact_over_limit_comment,
             "needs_fact_explanation": False}
+
+
+@router.post("/{request_id}/provider-link")
+def provider_link(request_id: int, db: Session = Depends(get_db),
+                  user: User = Depends(get_current_user)):
+    """Ссылка перехода к поставщику с предзаполненным маршрутом.
+    Права те же, что на просмотр заявки: переходит сам командируемый."""
+    req = db.get(Request, request_id)
+    if req is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+    if not can_view(user, req, viewer_department(db, user), request_department(db, req)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Эта заявка вне вашего доступа")
+
+    from app.integrations.corteos import build_sso_link
+    url = build_sso_link(req)
+    if not url:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Переход к поставщику сейчас недоступен. "
+                            "Забронируйте на сайте поставщика обычным способом.")
+    return {"url": url}

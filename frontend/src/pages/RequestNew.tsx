@@ -1,6 +1,6 @@
 // Создание заявки на командировку (ТЗ v4.0):
 // поля состава поездки и данных для лимитов + «окно сверки лимитов» перед отправкой.
-import { useState, useEffect, useRef } from 'react'
+import { useState } from 'react'
 import {
   App as AntdApp, Alert, Button, Card, Col, DatePicker, Form, Input, InputNumber,
   Modal, Row, Select, Space, Table, Tag, Typography,
@@ -68,33 +68,6 @@ export default function RequestNew() {
   const noTickets = composition === 'только отель'
   const noHotel = composition === 'только билеты'
 
-  // «Возврат от поставщика»: открываем его сайт в новой вкладке; когда сотрудник
-  // возвращается на нашу вкладку — показываем окно-подсказку продолжить заявку.
-  // (Настоящий авто-редирект с их стороны возможен только через SSO их платформы;
-  // это — рабочий аналог целиком на нашей стороне.)
-  const wentToProvider = useRef(false)
-  const [returnPromptOpen, setReturnPromptOpen] = useState(false)
-
-  const openProvider = () => {
-    wentToProvider.current = true
-    window.open(PROVIDER.url, '_blank', 'noopener,noreferrer')
-  }
-
-  useEffect(() => {
-    const onBack = () => {
-      if (wentToProvider.current && document.visibilityState === 'visible') {
-        wentToProvider.current = false
-        setReturnPromptOpen(true)
-      }
-    }
-    document.addEventListener('visibilitychange', onBack)
-    window.addEventListener('focus', onBack)
-    return () => {
-      document.removeEventListener('visibilitychange', onBack)
-      window.removeEventListener('focus', onBack)
-    }
-  }, [])
-
   // Шаг 1: собрать данные и запросить проверку лимитов (заявка ещё НЕ создаётся)
   const onFinish = async (v: FormValues) => {
     const payload: Record<string, unknown> = {
@@ -142,16 +115,9 @@ export default function RequestNew() {
     <>
     <Card title="Новая заявка на командировку" style={{ maxWidth: 900, margin: '0 auto' }}>
       <Alert type="info" showIcon style={{ marginBottom: 16 }}
-        message={
-          <Space wrap>
-            <span>Сначала подберите билеты и отель в {PROVIDER.name}, затем впишите № командировки сюда.</span>
-            {PROVIDER.url && (
-              <Button size="small" type="primary" onClick={openProvider}>
-                Перейти в {PROVIDER.name} ↗
-              </Button>
-            )}
-          </Space>
-        } />
+        message="Как бронировать"
+        description={`Заполните заявку и сохраните её — затем в карточке нажмите «Перейти к поставщику»:
+          маршрут и даты уже будут подставлены. Данные о брони вернутся в заявку сами.`} />
       <Form<FormValues> form={form} layout="vertical" onFinish={onFinish}
         initialValues={{ destination_country: 'Россия', trip_composition: 'билеты и отель',
                          ...(isEmployee ? { employee_name: me?.full_name } : {}) }}>
@@ -277,24 +243,6 @@ export default function RequestNew() {
         <Button style={{ marginLeft: 8 }} onClick={() => navigate('/')}>Отмена</Button>
       </Form>
     </Card>
-
-    {/* Окно-подсказка: сотрудник вернулся от поставщика */}
-    <Modal
-      open={returnPromptOpen}
-      title={`С возвращением из ${PROVIDER.name}!`}
-      okText="Продолжить заявку"
-      cancelText="Ещё не оформил"
-      onOk={() => setReturnPromptOpen(false)}
-      onCancel={() => setReturnPromptOpen(false)}
-    >
-      <Typography.Paragraph>
-        Оформили билеты и гостиницу? Впишите <b>№ командировки из {PROVIDER.name}</b> и заполните
-        остальные поля — заявка уйдёт на согласование.
-      </Typography.Paragraph>
-      <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-        Если ещё не закончили — вернитесь на вкладку {PROVIDER.name} и завершите подбор.
-      </Typography.Paragraph>
-    </Modal>
 
     {/* Окно сверки лимитов */}
     <Modal

@@ -132,6 +132,7 @@ class RequestOut(BaseModel):
     needs_fact_explanation: bool = False
     # Пометки видимости (модуль 2): проставляются в списке и карточке
     is_mine: bool = False
+    is_creator: bool = False
     in_my_queue: bool = False
     department: str | None = None
     created_at: datetime

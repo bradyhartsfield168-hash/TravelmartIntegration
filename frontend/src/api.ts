@@ -102,6 +102,7 @@ export interface RequestItem {
   returned_by_director: boolean
   notify_overrides: Record<string, string[]> | null
   is_mine: boolean
+  is_creator: boolean
   in_my_queue: boolean
   department: string | null
   // --- Цепочка ТЗ v4.0 ---

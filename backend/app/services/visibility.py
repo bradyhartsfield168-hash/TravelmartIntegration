@@ -58,10 +58,11 @@ def can_view(user: User, req: Request, viewer_dept: str | None, req_dept: str | 
 
 
 def annotate(db: Session, user: User, req: Request, viewer_dept: str | None) -> dict:
-    """Пометки для интерфейса: моя / в моей очереди / отдел командируемого."""
+    """Пометки для интерфейса: моя / создана мной / в моей очереди / отдел командируемого."""
     req_dept = request_department(db, req)
     return {
         "is_mine": is_traveler(user, req),
+        "is_creator": req.created_by is not None and req.created_by == user.id,
         "in_my_queue": in_queue(user, req, viewer_dept, req_dept),
         "department": req_dept,
     }

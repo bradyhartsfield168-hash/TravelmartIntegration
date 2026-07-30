@@ -101,6 +101,8 @@ export default function RequestDetailPage() {
   // Пояснение сотрудника по превышению лимитов на фактической брони
   const [factComment, setFactComment] = useState('')
   const [factSaving, setFactSaving] = useState(false)
+  // Переход к поставщику с предзаполненным маршрутом (кнопка в шапке карточки)
+  const [linkLoading, setLinkLoading] = useState(false)
 
   const load = useCallback(async () => {
     const [r, a] = await Promise.all([
@@ -147,6 +149,24 @@ export default function RequestDetailPage() {
       await load() // обновим карточку — вдруг этап сменился
     } finally {
       setSaving(false)
+    }
+  }
+
+  // Переход к поставщику: маршрут и даты уже подставлены (номер заявки — это OuterId,
+  // существует только после сохранения, поэтому кнопка живёт в карточке, а не на форме).
+  const canOpenProvider = (req.is_mine || req.is_creator) && req.status === 'В процессе'
+
+  const openProvider = async () => {
+    setLinkLoading(true)
+    try {
+      const { data } = await api.post<{ url: string }>(`/requests/${req.id}/provider-link`)
+      window.open(data.url, '_blank', 'noopener')
+    } catch (e) {
+      // Интеграция ещё не подключена (503) — показываем обычную ссылку поставщика, если она есть
+      if (PROVIDER.url) window.open(PROVIDER.url, '_blank', 'noopener')
+      else message.info(errorText(e))
+    } finally {
+      setLinkLoading(false)
     }
   }
 
@@ -284,6 +304,11 @@ export default function RequestDetailPage() {
         <div style={{ marginLeft: 'auto' }}>
           <Space wrap>
             {!isEmployee && <Button onClick={openNotify}>Получатели писем</Button>}
+            {canOpenProvider && (
+              <Button onClick={openProvider} loading={linkLoading}>
+                Перейти к поставщику ({PROVIDER.name}) ↗
+              </Button>
+            )}
             {req.stage === 'office_manager' && PROVIDER.url && (
               <Button href={PROVIDER.url} target="_blank" rel="noopener noreferrer">
                 Перейти в {PROVIDER.name} ↗

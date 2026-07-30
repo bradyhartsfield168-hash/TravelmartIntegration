@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from xml.etree import ElementTree as ET
-from xml.sax.saxutils import escape as _xml_escape
+from xml.sax.saxutils import escape as _xml_escape, quoteattr as _xml_attr
 
 from app.core.config import settings
 from app.services.booking_fact import BookingFact
@@ -312,3 +312,79 @@ def list_changed_reserves(hours: int = 24) -> list[int]:
         if value and value.isdigit() and int(value) not in numbers:
             numbers.append(int(value))
     return numbers
+
+
+# --- Переход сотрудника к поставщику -----------------------------------------
+# Смысл: сотрудник заполняет данные ОДИН РАЗ у нас, к поставщику попадает залогиненным
+# и с готовым маршрутом — остаётся выбрать поезд или рейс. Обратной дорогой по тому же
+# OuterId к нам приезжает бронь.
+#
+# Авторизация здесь НЕ логин с паролем, а ключ группы (id_Group + GroupSecurityKey),
+# который выдаёт партнёр. Без него стенд отвечает «Security key validation exception».
+
+
+def build_sso_request(outer_id: str, origin: str, destination: str,
+                      date_start: date, date_end: date,
+                      employee_name: str, employee_email: str | None) -> str:
+    """Собирает запрос на создание перехода. Вынесено отдельно, чтобы проверять
+    сборку без обращения к партнёру.
+
+    По контракту (docs/corteos_wsdl/sso.wsdl, тип Person) ФИО — АТРИБУТЫ узла <Person>,
+    не вложенные теги: LastName/FirstName/MiddleName объявлены в XSD как s:attribute,
+    а не s:element. Схема заодно требует у Person атрибуты Gender и DateBirth — но этих
+    данных мы не собираем (в справочнике сотрудников их нет), а сервис перехода — обычный
+    ASMX (XmlSerializer), который в таких случаях обычно не валидирует XSD строго и просто
+    берёт значения по умолчанию для отсутствующих атрибутов. Если партнёр начнёт эти поля
+    реально требовать — добавить, когда появится источник данных (пол/дата рождения).
+    """
+    parts = (employee_name or "").split()
+    last, first, middle = (parts + ["", "", ""])[:3]
+    return f"""<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <Set xmlns="https://sso.corteos.ru/">
+      <request>
+        <OuterId>{_xml_escape(outer_id)}</OuterId>
+        <CurrentRoute>
+          <Origin>{_xml_escape(origin)}</Origin>
+          <Destination>{_xml_escape(destination)}</Destination>
+          <DepartureDate>{date_start.isoformat()}T00:00:00</DepartureDate>
+          <ReturnDate>{date_end.isoformat()}T00:00:00</ReturnDate>
+        </CurrentRoute>
+        <Persons>
+          <Person LastName={_xml_attr(last)} FirstName={_xml_attr(first)} MiddleName={_xml_attr(middle)}/>
+        </Persons>
+        <AccountDetails id_Group="{settings.CORTEOS_GROUP_ID}"
+                        GroupSecurityKey={_xml_attr(settings.CORTEOS_GROUP_KEY)}
+                        Email={_xml_attr(employee_email or settings.CORTEOS_LOGIN)}/>
+      </request>
+    </Set>
+  </soap:Body>
+</soap:Envelope>"""
+
+
+def build_sso_link(req) -> str | None:
+    """Ссылка, по которой сотрудник попадает к поставщику с готовым маршрутом.
+    None — интеграция выключена, нет ключа группы или партнёр не ответил."""
+    if req is None or not settings.CORTEOS_ENABLED or not settings.CORTEOS_GROUP_KEY:
+        return None
+    body = build_sso_request(
+        outer_id=str(req.id), origin="Москва", destination=req.destination_city,
+        date_start=req.date_start, date_end=req.date_end,
+        employee_name=req.employee_name, employee_email=req.employee_email)
+    answer = _call(settings.CORTEOS_SSO_URL, "https://sso.corteos.ru/Set", body)
+    if not answer:
+        return None
+    try:
+        key = _text(ET.fromstring(answer), "CorteosId")
+    except ET.ParseError as exc:
+        log.warning("Ответ партнёра на переход не разобран: %s", exc)
+        return None
+    if not key:
+        log.warning("Партнёр не вернул ключ перехода по заявке %s", req.id)
+        return None
+    # Формат ссылки — из их документации: portalId и необязательный jumpTo
+    # (/Rail — ж/д, /Avia — авиабилеты).
+    jump = "/Avia" if (req.transport_type or "").lower() == "авиа" else "/Rail"
+    return (f"{settings.CORTEOS_PORTAL_URL.rstrip('/')}"
+            f"/mods/ssoentrance/go/?portalId={key}&jumpTo={jump}")

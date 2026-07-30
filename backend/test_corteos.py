@@ -413,5 +413,69 @@ check("бронь без обоих номеров — письмо не про�
 
 db.query(Request).filter(Request.id == req_id).delete(); db.commit()
 
+print("\n=== 4. Переход к поставщику ===")
+from app.integrations.corteos import build_sso_link, build_sso_request
+
+settings.CORTEOS_ENABLED = False
+check("выключено — ссылки нет, и ничего не падает", build_sso_link(None) is None)
+
+body = build_sso_request(outer_id="42", origin="Москва", destination="Санкт-Петербург",
+                         date_start=d1, date_end=d2, employee_name="Иванов Иван Иванович",
+                         employee_email="ivanov@medfarmu.ru")
+check("наш номер попал в запрос", "<OuterId>42</OuterId>" in body)
+check("маршрут заполнен", "<Destination>Санкт-Петербург</Destination>" in body)
+check("сотрудник передан", "Иванов" in body)
+check("пространство имён верное", 'xmlns="https://sso.corteos.ru/"' in body)
+
+# По контракту (docs/corteos_wsdl/sso.wsdl) ФИО у Person — атрибуты, а не вложенные
+# теги; регрессия на «плоский» вариант с <FirstName> партнёр молча проигнорирует.
+check("ФИО передано атрибутами узла Person, а не тегами",
+      'FirstName="Иван"' in body and "<FirstName>" not in body, body)
+
+# Класс: авиа → /Avia, всё остальное (в т.ч. ж/д и пусто) → /Rail
+class _FakeReq:
+    def __init__(self, transport_type):
+        self.id = 777
+        self.destination_city = "Казань"
+        self.date_start, self.date_end = d1, d2
+        self.employee_name = "Петров Пётр Петрович"
+        self.employee_email = "petrov@medfarmu.ru"
+        self.transport_type = transport_type
+
+settings.CORTEOS_ENABLED = True
+settings.CORTEOS_GROUP_KEY = ""
+check("включено, но нет ключа группы — ссылки нет, наружу не ходим",
+      build_sso_link(_FakeReq("ж/д")) is None)
+
+settings.CORTEOS_GROUP_KEY = "secret-key"
+settings.CORTEOS_GROUP_ID = 5
+settings.CORTEOS_PORTAL_URL = "https://demo.corteos.ru"
+SET_RESPONSE = """<?xml version="1.0"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body><SetResponse><SetResult><CorteosId>ABCD-1234</CorteosId></SetResult></SetResponse></soap:Body>
+</soap:Envelope>"""
+corteos._call = lambda *a, **k: SET_RESPONSE
+link_rail = build_sso_link(_FakeReq("ж/д"))
+link_avia = build_sso_link(_FakeReq("Авиа"))
+check("ссылка ж/д собрана верно (portalId + jumpTo=/Rail)",
+      link_rail == "https://demo.corteos.ru/mods/ssoentrance/go/?portalId=ABCD-1234&jumpTo=/Rail",
+      link_rail)
+check("ссылка авиа ведёт на /Avia (регистр вида транспорта не важен)",
+      link_avia is not None and link_avia.endswith("jumpTo=/Avia"), link_avia)
+
+# Партнёр ответил, но без CorteosId (например, чужая ошибка в теле) — не падаем, а None
+corteos._call = lambda *a, **k: "<Root><Result>что-то не то</Result></Root>"
+check("ответ без CorteosId — ссылки нет, без исключения", build_sso_link(_FakeReq("ж/д")) is None)
+
+# Партнёр вернул не-XML (страница ошибки) — тоже не падаем
+corteos._call = lambda *a, **k: "это не XML"
+check("битый ответ на переход не роняет build_sso_link", build_sso_link(_FakeReq("ж/д")) is None)
+
+corteos._call = _orig_call
+settings.CORTEOS_ENABLED = False
+settings.CORTEOS_GROUP_KEY = ""
+settings.CORTEOS_GROUP_ID = 0
+settings.CORTEOS_PORTAL_URL = ""
+
 print(f"\nИтого: OK={ok}, FAIL={fail}")
 sys.exit(1 if fail else 0)
