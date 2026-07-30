@@ -42,11 +42,16 @@ def _find_request(db: Session, parsed: ParsedReservation) -> Request | None:
 def _tell_admins(db: Session, parsed: ParsedReservation) -> None:
     """Письмо администраторам портала: пришла бронь, а заявки под неё нет."""
     key = (parsed.outer_id, parsed.trip_number)
-    if key in _unmatched_notified:
-        log.info("Бронь %s уже отмечена как несопоставленная — повторно не сообщаем",
-                  parsed.trip_number)
-        return
-    _unmatched_notified.add(key)
+    # Без обоих номеров дедуп невозможен — разные брони без номеров не отличить друг
+    # от друга по ключу (None, None), и первое письмо молча проглотило бы все
+    # следующие. В таком случае просто не дедупим — шлём каждый раз.
+    dedupe = bool(parsed.outer_id or parsed.trip_number)
+    if dedupe:
+        if key in _unmatched_notified:
+            log.info("Бронь %s уже отмечена как несопоставленная — повторно не сообщаем",
+                      parsed.trip_number)
+            return
+        _unmatched_notified.add(key)
 
     admins = db.scalars(select(User).where(User.role == Role.ADMIN, User.is_active == True)).all()  # noqa: E712
     if not admins:
@@ -64,18 +69,31 @@ def _tell_admins(db: Session, parsed: ParsedReservation) -> None:
 
 
 def apply_reservation(db: Session, parsed: ParsedReservation) -> dict:
-    """Применяет одну бронь к заявке. Возвращает сводку для журнала."""
+    """Применяет одну бронь к заявке. Возвращает сводку для журнала.
+
+    Решение — принимать ли факт — целиком за `apply_booking_fact` (закрытая заявка,
+    неизменившийся повтор). Если она отказала, дальше ничего не трогаем: ни билеты,
+    ни номер командировки, ни запись «применено» в журнал — иначе поздняя или
+    повторная бронь тихо подменяла бы уже ушедшие в «Титул» и в 1С данные закрытой
+    заявки. Честная запись о том, что бронь приходила, уже сделана внутри
+    `apply_booking_fact` — здесь её дублировать не нужно.
+    """
     req = _find_request(db, parsed)
     if not req:
         _tell_admins(db, parsed)
         db.commit()
         return {"matched": False, "request_id": None, "attached": 0}
 
+    fact_result = apply_booking_fact(db, req, parsed.fact)
+    if not fact_result["applied"]:
+        db.commit()
+        return {"matched": True, "request_id": req.id, "attached": 0,
+                "applied": False, "reason": fact_result["reason"]}
+
     # Их номер командировки храним справочно — по нему человек найдёт заказ у поставщика.
+    # Перезаписываем ТОЛЬКО после успешного применения факта — не раньше.
     if parsed.trip_number and not req.external_id:
         req.external_id = parsed.trip_number
-
-    apply_booking_fact(db, req, parsed.fact)
 
     attached = 0
     if parsed.pdfs:
@@ -88,7 +106,8 @@ def apply_reservation(db: Session, parsed: ParsedReservation) -> dict:
     log_action(db, "Данные брони от поставщика",
                f"заказ {parsed.trip_number or '—'}, файлов: {attached}", req.id)
     db.commit()
-    return {"matched": True, "request_id": req.id, "attached": attached}
+    return {"matched": True, "request_id": req.id, "attached": attached,
+            "applied": True, "reason": ""}
 
 
 def poll_and_apply(db: Session) -> dict:

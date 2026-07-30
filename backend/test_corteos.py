@@ -337,6 +337,80 @@ check("повторная несопоставленная бронь не пл�
       res4["matched"] is False and after2 is not None and before2 is not None
       and after2.id == before2.id)
 
+print("\n=== 3b. Отклонённая бронь не подменяет билеты и номер закрытой заявки ===")
+from pathlib import Path
+from app.models.models import FileRecord, AuditLog
+from app.services.pdf_service import attach_ticket_pdfs
+
+out_closed = create_request(RequestCreateIn(
+    employee_name="Дроздова Мария Игоревна", payer="МФД",
+    destination_city="Казань", date_start=d1, date_end=d2,
+    purpose="Обучение", trip_composition="билеты и отель",
+    transport_type="ж/д", transport_class="купе",
+    transport_cost=4000, accommodation_cost=3000), db, director)
+closed_id = out_closed["id"]
+closed_req = db.get(Request, closed_id)
+# терминальный этап — командировка уже ушла на подписание, задним числом не меняем
+closed_req.stage = Stage.SBIS_SIGNING
+# номер НЕ задаём заранее: старый код перезаписывает external_id ДО применения факта,
+# если он ещё пуст — именно так и проявляется баг с порядком операций.
+attach_ticket_pdfs(db, closed_req, [
+    ("Билет туда.pdf", b"%PDF-OLD-DEPARTURE"),
+    ("Билет обратно.pdf", b"%PDF-OLD-ARRIVAL"),
+])
+db.commit()
+
+dep_before = db.scalars(select(FileRecord).where(
+    FileRecord.request_id == closed_id, FileRecord.file_type == FileRecord.PDF_DEPARTURE)).first()
+arr_before = db.scalars(select(FileRecord).where(
+    FileRecord.request_id == closed_id, FileRecord.file_type == FileRecord.PDF_ARRIVAL)).first()
+dep_bytes_before = Path(dep_before.path).read_bytes()
+arr_bytes_before = Path(arr_before.path).read_bytes()
+
+late = ParsedReservation(
+    outer_id=str(closed_id), trip_number="NEWTRIP999",
+    fact=BookingFact(trip_number="NEWTRIP999", date_departure=d1, date_arrival=d2,
+                     destination_city="Казань", transport_type="ж/д",
+                     transport_class="купе", transport_cost=99999, accommodation_cost=99999),
+    pdfs=[("Новый билет.pdf", b"%PDF-NEW-SHOULD-NOT-LAND")])
+res_closed = apply_reservation(db, late)
+check("отклонённая бронь: наружу видно, что данные не приняты",
+      res_closed["matched"] is True and res_closed.get("applied") is False
+      and bool(res_closed.get("reason")), str(res_closed))
+
+db.refresh(closed_req)
+check("номер командировки не перезаписан", closed_req.external_id is None,
+      closed_req.external_id)
+
+dep_after = db.scalars(select(FileRecord).where(
+    FileRecord.request_id == closed_id, FileRecord.file_type == FileRecord.PDF_DEPARTURE)).first()
+arr_after = db.scalars(select(FileRecord).where(
+    FileRecord.request_id == closed_id, FileRecord.file_type == FileRecord.PDF_ARRIVAL)).first()
+check("билет «отправление» не подменён", dep_after is not None and dep_after.id == dep_before.id
+      and Path(dep_after.path).read_bytes() == dep_bytes_before)
+check("билет «прибытие» не подменён", arr_after is not None and arr_after.id == arr_before.id
+      and Path(arr_after.path).read_bytes() == arr_bytes_before)
+
+honest_entry = db.scalars(select(AuditLog).where(
+    AuditLog.request_id == closed_id, AuditLog.action == "Факт брони не применён")).first()
+check("в журнале осталась честная запись о том, что бронь приходила", honest_entry is not None)
+
+# уборка: файлы на диске + запись заявки
+for rec in (dep_after, arr_after):
+    if rec is not None:
+        Path(rec.path).unlink(missing_ok=True)
+db.query(Request).filter(Request.id == closed_id).delete(); db.commit()
+
+print("\n=== 3c. Несопоставленные брони без обоих номеров не схлопываются в одно письмо ===")
+anon1 = ParsedReservation(outer_id=None, trip_number=None, fact=BookingFact())
+apply_reservation(db, anon1)
+mid3 = db.scalar(select(Notification).order_by(Notification.id.desc()))
+anon2 = ParsedReservation(outer_id=None, trip_number=None, fact=BookingFact())
+apply_reservation(db, anon2)
+after3 = db.scalar(select(Notification).order_by(Notification.id.desc()))
+check("бронь без обоих номеров — письмо не проглатывается дедупом",
+      mid3 is not None and after3 is not None and after3.id != mid3.id)
+
 db.query(Request).filter(Request.id == req_id).delete(); db.commit()
 
 print(f"\nИтого: OK={ok}, FAIL={fail}")
