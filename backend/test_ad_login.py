@@ -627,6 +627,59 @@ ad_login_mod._check_rate_limit("someone.else", "9.9.9.9")  # любое обра
 check("устаревшая запись лимита вычищена сама (по чужой паре адрес+логин)",
       stale_key not in ad_login_mod._failed_attempts)
 
+print("=== Поправки к данным каталога (реальные находки в домене 30.07.2026) ===")
+from app.services.ad_login import apply_ad_fixes, _strip_service_host
+
+# У кадров и админотдела в каталоге записан служебный адрес @exchange.medfarmu.ru,
+# а работают они на @medfarmu.ru. Без поправки человек завёл бы ВТОРУЮ учётку.
+kurbatova = AdUser(username="kurbatova.o", full_name="Курбатова Оксана",
+                   email="oksana.kurbatova@exchange.medfarmu.ru",
+                   groups=frozenset({"HR_head", "HR"}))
+fixed = apply_ad_fixes(kurbatova)
+check("служебный домен exchange. убран из почты", fixed.email == "oksana.kurbatova@medfarmu.ru", fixed.email)
+check("ключ учётной записи — рабочая почта, а не служебная",
+      email_key(fixed) == "oksana.kurbatova@medfarmu.ru", email_key(fixed))
+check("обычная почта не трогается",
+      _strip_service_host("ivanov@medfarmu.ru") == "ivanov@medfarmu.ru")
+check("«exchange» внутри имени не считается служебным доменом",
+      _strip_service_host("exchange.admin@medfarmu.ru") == "exchange.admin@medfarmu.ru")
+check("нет почты — осталось «нет почты»", _strip_service_host(None) is None)
+
+# Генеральный директор: группы «директор» в домене нет, состоит в IT, почта не заполнена.
+_saved_over, _saved_map = settings.AD_LOGIN_OVERRIDES, settings.MFO_SSO_ROLE_MAP
+settings.MFO_SSO_ROLE_MAP = '{"hr": ["HR"], "dept_head": ["Sales_department_head"], "admin": ["IT"]}'
+bordey_raw = AdUser(username="bordey.n", full_name="Бордей Николай", email=None,
+                    role=resolve_ad_role(frozenset({"IT", "Git"})), groups=frozenset({"IT", "Git"}))
+check("без исключения директор по группам стал бы администратором", bordey_raw.role == Role.ADMIN, bordey_raw.role)
+
+settings.AD_LOGIN_OVERRIDES = '{"bordey.n": {"role": "director", "email": "nikolay.bordey@medfarmu.ru"}}'
+bordey = apply_ad_fixes(bordey_raw)
+check("исключение по логину перебивает роль по группам", bordey.role == Role.DIRECTOR, bordey.role)
+check("директору подставлена рабочая почта", bordey.email == "nikolay.bordey@medfarmu.ru", bordey.email)
+check("директор с подставленной почтой может создавать заявки", has_real_email(bordey.email))
+check("исключение не задело других", apply_ad_fixes(kurbatova).role != Role.DIRECTOR)
+check("логин в исключении сверяется без учёта регистра и домена",
+      apply_ad_fixes(AdUser(username="MFO\\Bordey.N", full_name="Бордей Николай")).role == Role.DIRECTOR)
+
+settings.AD_LOGIN_OVERRIDES = '{"bordey.n": {"role": "ректор"}}'
+check("неизвестная роль в исключении не применяется, а не роняет вход",
+      apply_ad_fixes(bordey_raw).role == Role.ADMIN)
+settings.AD_LOGIN_OVERRIDES = "{это не json"
+check("кривой JSON исключений не ломает вход", apply_ad_fixes(bordey_raw).role == Role.ADMIN)
+settings.AD_LOGIN_OVERRIDES = ""
+
+# Руководитель отдела теперь может прийти прямо из группы AD, а не только из справочника 1С.
+head = AdUser(username="petrova.s", full_name="Петрова Светлана Неизвестная Справочнику",
+              email="petrova.s@medfarmu.ru", groups=frozenset({"Sales_department_head", "All"}))
+head = apply_ad_fixes(head)
+check("группа «…_head» даёт роль руководителя отдела",
+      portal_role_for(head, db) == Role.DEPT_HEAD, portal_role_for(head, db))
+plain = apply_ad_fixes(AdUser(username="ivanov.i", full_name="Иванов Неизвестный Справочнику",
+                              email="ivanov.i@medfarmu.ru", groups=frozenset({"All", "Sales_department"})))
+check("рядовой сотрудник отдела руководителем не становится",
+      portal_role_for(plain, db) == Role.EMPLOYEE, portal_role_for(plain, db))
+settings.MFO_SSO_ROLE_MAP, settings.AD_LOGIN_OVERRIDES = _saved_map, _saved_over
+
 print("=== Без почты нельзя создать заявку ===")
 from fastapi import HTTPException as _HTTPExc
 from app.api.requests import create_request

@@ -20,7 +20,11 @@ from app.models.models import Role
 log = logging.getLogger("portal.ad")
 
 # Роли, которые может дать группа AD. Остальные — из справочника 1С или по умолчанию.
-GROUP_ROLES = (Role.DIRECTOR, Role.HR, Role.OFFICE_MANAGER, Role.ADMIN)
+# DEPT_HEAD здесь потому, что в домене оказалось чистое соглашение об именах групп
+# («Sales_department_head», «OAD_head» и т.п.) — это более надёжный источник, чем
+# должность в справочнике 1С. Справочник остаётся запасным путём: у кого группы
+# «…_head» нет, руководителя по-прежнему определяем по нему (см. portal_role_for).
+GROUP_ROLES = (Role.DIRECTOR, Role.HR, Role.DEPT_HEAD, Role.OFFICE_MANAGER, Role.ADMIN)
 
 
 class AdUnavailable(Exception):
@@ -298,6 +302,69 @@ def _require_ldap_reachable(cfg: Config) -> None:
     conn.unbind()
 
 
+def _strip_service_host(email: str | None) -> str | None:
+    """Служебный домен `exchange.` в адресе → настоящий рабочий адрес.
+
+    В каталоге у части сотрудников почта записана как `имя@exchange.medfarmu.ru`
+    (служебный адрес Exchange), а работают и получают письма они на `имя@medfarmu.ru`.
+    Без этой поправки один человек завёл бы в портале ВТОРУЮ учётную запись: ключ
+    учётной записи — почта (см. email_key), и служебный адрес не совпал бы с рабочим.
+    """
+    if not email or "@" not in email:
+        return email
+    name, _, host = email.rpartition("@")
+    if host.lower().startswith("exchange."):
+        host = host[len("exchange."):]
+    return f"{name}@{host}"
+
+
+def ad_login_overrides() -> dict[str, dict]:
+    """Точечные исключения по логину из настройки AD_LOGIN_OVERRIDES (см. config.py).
+
+    Кривой JSON — не отказ во входе: пишем в журнал и работаем без исключений, как
+    и с картой ролей. Иначе опечатка в настройке закрыла бы вход всем сразу."""
+    raw = (settings.AD_LOGIN_OVERRIDES or "").strip()
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        log.error("AD_LOGIN_OVERRIDES: не разобрал JSON (%s) — исключения по логину не работают", exc)
+        return {}
+    if not isinstance(data, dict):
+        log.error("AD_LOGIN_OVERRIDES: ожидается объект {\"логин\": {...}}, получено %r", data)
+        return {}
+    result: dict[str, dict] = {}
+    for login, over in data.items():
+        if not isinstance(over, dict):
+            log.error("AD_LOGIN_OVERRIDES: у логина %r ожидается объект, получено %r — пропущен", login, over)
+            continue
+        role = over.get("role")
+        if role is not None and role not in GROUP_ROLES:
+            log.error("AD_LOGIN_OVERRIDES: у логина %r неизвестная роль %r — роль пропущена. Доступны: %s",
+                      login, role, ", ".join(GROUP_ROLES))
+            over = {k: v for k, v in over.items() if k != "role"}
+        result[normalize_login(login)] = over
+    return result
+
+
+def apply_ad_fixes(ad: AdUser | None) -> AdUser | None:
+    """Поправки к тому, что отдал каталог: служебный домен почты и исключения по логину.
+
+    Одно место на оба пути входа (по паролю и единый вход) — оба идут через
+    lookup_ad_user. Роль из исключения ПЕРЕБИВАЕТ роль по группам: генеральный
+    директор состоит в группе IT и по группам стал бы администратором."""
+    if ad is None:
+        return None
+    from dataclasses import replace
+    over = ad_login_overrides().get(normalize_login(ad.username), {})
+    email = over.get("email") or _strip_service_host(ad.email)
+    role = over.get("role") or ad.role
+    if (email, role) == (ad.email, ad.role):
+        return ad
+    return replace(ad, email=email, role=role)
+
+
 def lookup_ad_user(username: str) -> AdUser | None:
     """Личность и группы из каталога (сервисной учёткой), без запрета по группам.
 
@@ -310,7 +377,7 @@ def lookup_ad_user(username: str) -> AdUser | None:
     if cfg.ldap_configured:
         _require_ldap_reachable(cfg)
     try:
-        return lookup_user(normalize_login(username), config=cfg)
+        return apply_ad_fixes(lookup_user(normalize_login(username), config=cfg))
     except Exception as exc:  # noqa: BLE001
         if _is_connection_error(exc):
             log.error("AD: каталог недоступен при поиске %s (%s)", username, exc)
