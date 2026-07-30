@@ -446,12 +446,21 @@ def add_fact_comment(request_id: int, data: FactCommentIn, db: Session = Depends
 def provider_link(request_id: int, db: Session = Depends(get_db),
                   user: User = Depends(get_current_user)):
     """Ссылка перехода к поставщику с предзаполненным маршрутом.
-    Права те же, что на просмотр заявки: переходит сам командируемый."""
+
+    Права УЖЕ, чем на просмотр: ссылка логинит открывшего у поставщика ПОД ПОЧТОЙ
+    командируемого, а заявку видят ещё и HR, администратор, офис-менеджер и руководитель
+    отдела — им чужая сессия не положена. Переходит сам командируемый или автор заявки
+    (директор оформляет заявки на себя и за других). То же правило в интерфейсе —
+    но кнопку можно и обойти, поэтому проверка тут."""
+    from app.services.visibility import is_traveler
+
     req = db.get(Request, request_id)
     if req is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
-    if not can_view(user, req, viewer_department(db, user), request_department(db, req)):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Эта заявка вне вашего доступа")
+    if not (is_traveler(user, req) or req.created_by == user.id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Переход к поставщику доступен командируемому сотруднику "
+                            "и автору заявки.")
 
     from app.integrations.corteos import build_sso_link
     url = build_sso_link(req)

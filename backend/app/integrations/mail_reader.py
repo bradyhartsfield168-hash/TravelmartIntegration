@@ -21,7 +21,6 @@ import re
 from dataclasses import dataclass, field
 from email.header import decode_header, make_header
 from email.message import Message
-from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session

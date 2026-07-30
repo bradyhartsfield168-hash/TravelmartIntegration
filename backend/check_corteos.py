@@ -9,10 +9,13 @@
 Запуск (из папки backend):
     .venv\\Scripts\\python.exe check_corteos.py
 """
-import os
 import re
 import urllib.request
 from datetime import datetime, timedelta
+
+# Учётку берём оттуда же, откуда её берёт сам портал — из backend/.env через настройки.
+# Переменные окружения процесса тут не помогут: в .env вписывают, а в окружение оно не попадает.
+from app.core.config import settings
 
 # Адреса взяты из самих WSDL демо-среды (docs/corteos_wsdl/), не из переписки.
 AUTH = "https://stage1.corteos.ru/XmlGate/V3/Authorization.asmx"
@@ -42,7 +45,7 @@ def check(name: str, url: str) -> bool:
 print("Демо-среда Демлинка (Corteos):\n")
 ok = all([check("Авторизация ", AUTH), check("SSO          ", SSO), check("Заказы       ", ENDCUSTOMER)])
 
-login, password = os.getenv("CORTEOS_LOGIN"), os.getenv("CORTEOS_PASSWORD")
+login, password = settings.CORTEOS_LOGIN, settings.CORTEOS_PASSWORD
 if not login or not password:
     print("\n⚠️  CORTEOS_LOGIN / CORTEOS_PASSWORD в .env не заданы — вход не проверялся.")
     print("   Это и есть то единственное, чего ждём от Демлинка: учётка к демо-среде.")
