@@ -111,11 +111,12 @@ except HTTPException as e:
     check("посторонний получает 403 на чужой карточке", e.status_code == 403, e.status_code)
 
 # Действие возвращает деталь даже если после перехода заявка вне охвата актора
-# (директор согласует свою очередь → office_manager; ответ не должен упасть 403)
+# (директор согласует свою очередь → портал сам оформляет и уводит заявку
+# на «Подписание в СБИС»; ответ не должен упасть 403)
 oa2 = create_request(data_a, db, dir_user); created.append(oa2["id"])
 do_action(oa2["id"], ActionIn(action="approve", expected_stage=Stage.DEPT_HEAD_REVIEW), db, head_user)
 res = do_action(oa2["id"], ActionIn(action="approve", expected_stage=Stage.DIRECTOR_REVIEW), db, dir_user)
-check("после действия директора ответ отдаётся (не 403)", res["stage"] == Stage.OFFICE_MANAGER, res["stage"])
+check("после действия директора ответ отдаётся (не 403)", res["stage"] == Stage.SBIS_SIGNING, res["stage"])
 
 print("\n=== Под-ресурсы чужой заявки закрыты ===")
 from app.api.requests import get_audit, get_notifications, available_actions
@@ -128,12 +129,16 @@ for fn_name, fn in [("журнал действий", get_audit), ("журнал
     except HTTPException as e:
         check(f"посторонний → 403 на {fn_name}", e.status_code == 403, e.status_code)
 
-# Уборка
-from app.models.models import Request as _R
+# Уборка. Файлы удаляем ВМЕСТЕ с заявкой: согласование директора теперь само
+# формирует «Титул», а номера удалённых заявок SQLite выдаёт заново — оставленная
+# запись файла прицепилась бы к следующей заявке с тем же номером.
+from app.models.models import Request as _R, FileRecord as _F
+from sqlalchemy import select as _select
 for _id in created:
     r = db.get(_R, _id)
     if r:
         for d in r.decisions: db.delete(d)
+        for f in db.scalars(_select(_F).where(_F.request_id == _id)).all(): db.delete(f)
         db.delete(r)
 db.delete(alien); db.commit()
 

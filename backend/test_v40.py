@@ -133,8 +133,8 @@ except HTTPException as e:
 # отдельный эндпоинт (booking_finalize, Task 3) — здесь этап HR из цепочки убран.
 out = do_action(req1_id, ActionIn(action="approve", expected_stage=Stage.DIRECTOR_REVIEW),
                 db, director)
-check("после согласования директора → оформление (office_manager)",
-      out["stage"] == Stage.OFFICE_MANAGER, out["stage"])
+check("после согласования директора → сразу «На подписании в СБИС» (портал оформляет сам)",
+      out["stage"] == Stage.SBIS_SIGNING, out["stage"])
 
 
 print("\n=== 6. Возврат директором → руководителю отдела ===")
@@ -153,13 +153,19 @@ check("возврат директором → снова к руководит�
       out["stage"] == Stage.DEPT_HEAD_REVIEW, out["stage"])
 check("пометка «возвращена директором»", out["returned_by_director"] is True)
 
-# уборка: удаляем все созданные тестом заявки и их решения
+# Уборка: заявки, их решения И файлы. Файлы обязательно: согласование директора
+# теперь само формирует «Титул», а номера удалённых заявок SQLite выдаёт заново —
+# оставленная запись файла прицепилась бы к следующей заявке с тем же номером.
+from app.models.models import FileRecord as _F
+from sqlalchemy import select as _select
 for _id in created_ids:
     req = db.get(Request, _id)
     if req is None:
         continue
     for d in req.decisions:
         db.delete(d)
+    for f in db.scalars(_select(_F).where(_F.request_id == _id)).all():
+        db.delete(f)
     db.query(Request).filter_by(id=_id).delete()
 db.commit()
 print(f"\n(тестовые заявки удалены: {created_ids})")

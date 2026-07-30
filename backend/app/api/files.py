@@ -83,9 +83,14 @@ async def finalize_booking(request_id: int,
     from datetime import date as _date
     from app.services.booking_finalize import BookingData, finalize_from_booking
     req = _get_request(db, request_id)
-    if user.role != Role.OFFICE_MANAGER:
+    # Офис-менеджер выведен из процесса (решение владельца 30.07.2026): портал финализирует
+    # заявку сам сразу после согласия директора. Этот эндпоинт остался ЗАПАСНЫМ путём на
+    # случай, когда автофинализация не удалась (см. _finalize_after_director в workflow.py),
+    # поэтому им должны пользоваться директор и администратор — роли «офис-менеджер»
+    # домен больше никому не выдаёт, и иначе достроить зависшую заявку было бы некому.
+    if user.role not in (Role.DIRECTOR, Role.ADMIN, Role.OFFICE_MANAGER):
         raise HTTPException(status.HTTP_403_FORBIDDEN,
-                            "Оформление финализирует офис-менеджер.")
+                            "Оформление вручную достраивает генеральный директор или администратор.")
     if req.stage != Stage.OFFICE_MANAGER:
         raise HTTPException(status.HTTP_409_CONFLICT,
                             "Финализация доступна только на этапе оформления "

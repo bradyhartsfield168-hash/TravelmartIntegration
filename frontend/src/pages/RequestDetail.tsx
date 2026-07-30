@@ -21,7 +21,7 @@ const statusColor: Record<string, string> = {
 const NOTIFY_ROLES: { key: string; title: string; def: string }[] = [
   { key: 'dept_head', title: 'Руководитель отдела', def: 'по отделу сотрудника (из справочника)' },
   { key: 'director', title: 'Генеральный директор', def: 'nikolay.bordey@medfarmu.ru' },
-  { key: 'office_manager', title: 'Офис-менеджер (оформление билетов)', def: 'irina.yudina@medfarmu.ru' },
+  // Офис-менеджеру писем больше не шлём: оформление автоматическое (30.07.2026).
   { key: 'hr', title: 'HR-отдел', def: 'hr@medfarmu.ru' },
   { key: 'accounting', title: 'Бухгалтерия (финальная отбивка)', def: 'co.buh@medfarmu.ru' },
   { key: 'employee', title: 'Командируемый сотрудник', def: 'почта из заявки' },
@@ -72,7 +72,10 @@ export default function RequestDetailPage() {
   // Кто вошёл: от роли зависит, что показывать (Фаза 5 — права доступа)
   const me: User | null = JSON.parse(localStorage.getItem('user') ?? 'null')
   const isEmployee = me?.role === 'employee'
-  const isOfficeManager = me?.role === 'office_manager'
+  // Оформление портал делает сам сразу после согласия директора (офис-менеджер выведен из
+  // процесса 30.07.2026). Заявка задерживается на этапе оформления только когда автоматика
+  // не справилась — достраивают её вручную директор или администратор (см. api/files.py).
+  const canFinalize = me?.role === 'director' || me?.role === 'admin' || me?.role === 'office_manager'
   // Любой, кто видит заявку, может открыть этап согласования кликом по нему (окно с деталями)
   const [stageView, setStageView] = useState<number | null>(null)
   const [req, setReq] = useState<RequestDetail | null>(null)
@@ -148,9 +151,10 @@ export default function RequestDetailPage() {
     }
   }
 
-  // --- Финализация оформления (офис-менеджер, этап office_manager): даты, город,
-  // № командировки, стоимость, PDF-билеты → адаптер соберёт «Титул», письма и создаст в 1С ---
-  const officeStage = req.stage === 'office_manager' && isOfficeManager
+  // --- Ручная достройка оформления (запасной путь, когда автоматика не справилась):
+  // даты, город, № командировки, стоимость, PDF-билеты → адаптер соберёт «Титул»,
+  // разошлёт письма и создаст командировку в 1С ---
+  const officeStage = req.stage === 'office_manager' && canFinalize
 
   const doFinalize = async () => {
     const [dep, arr] = finDates ?? [dayjs(req.date_start), dayjs(req.date_end)]

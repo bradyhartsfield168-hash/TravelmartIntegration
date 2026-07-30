@@ -58,37 +58,63 @@ out = do_action(rid, ActionIn(action="approve", expected_stage=Stage.DEPT_HEAD_R
                 db, dept_head_user)
 check("после руководителя → директор", out["stage"] == Stage.DIRECTOR_REVIEW, out["stage"])
 
-print("\n=== 2. Директор согласовал → этап ОФОРМЛЕНИЯ (HR из цепочки убран) ===")
+print("\n=== 2. Директор согласовал → портал оформляет САМ (офис-менеджер выведен, 30.07.2026) ===")
 out = do_action(rid, ActionIn(action="approve", expected_stage=Stage.DIRECTOR_REVIEW),
                 db, director)
-check("после директора → оформление (office_manager)",
-      out["stage"] == Stage.OFFICE_MANAGER, out["stage"])
+check("после директора → сразу «На подписании в СБИС», без ожидания человека",
+      out["stage"] == Stage.SBIS_SIGNING, out["stage"])
 
-print("\n=== 3. На этапе оформления generic-кнопок больше нет ===")
-# Финализация теперь идёт отдельным эндпоинтом (booking_finalize, Task 3), а не
-# через do_action — поэтому у ALLOWED_ACTIONS нет ключа office_manager.
-acts = available_actions(rid, db, office_manager)
-check("офис-менеджер: generic-кнопок нет (пусто)", acts["actions"] == [], acts)
-acts = available_actions(rid, db, hr)
-check("HR НЕ видит кнопок на этапе оформления", acts["actions"] == [], acts)
-try:
-    available_actions(rid, db, director)
-    check("директор НЕ имеет доступа к чужому этапу (403)", False, "исключения не было")
-except HTTPException as e:
-    check("директор НЕ имеет доступа к чужому этапу (403)", e.status_code == 403, e.status_code)
+from sqlalchemy import select
+from app.models.models import FileRecord, Decision
+req = db.get(Request, rid)
+titul = db.scalars(select(FileRecord).where(FileRecord.request_id == rid,
+                                            FileRecord.file_type == FileRecord.EXCEL_TITUL)).all()
+check("«Титул» сформирован автоматически, из данных заявки", len(titul) == 1, titul)
+kinds = {d.decision for d in req.decisions}
+check("в ходе согласования отмечено оформление", Decision.TICKETS_ISSUED in kinds, kinds)
+check("в ходе согласования отмечена передача в 1С/СБИС", Decision.VERIFIED in kinds, kinds)
+
+print("\n=== 3. Кнопок ни у кого не осталось: ждать оформления больше некого ===")
+for who, title in ((office_manager, "бывший офис-менеджер"), (hr, "HR")):
+    acts = available_actions(rid, db, who)
+    check(f"{title}: кнопок нет", acts["actions"] == [], acts)
 try:
     do_action(rid, ActionIn(action="issued", expected_stage=Stage.OFFICE_MANAGER), db, office_manager)
     check("действие «issued» больше не существует (недоступно)", False, "исключения не было")
 except HTTPException as e:
     check("действие «issued» больше не существует (409)", e.status_code == 409, e.status_code)
 
-# уборка тестовой заявки
-req = db.get(Request, rid)
-for d in req.decisions:
-    db.delete(d)
-db.query(type(req)).filter_by(id=rid).delete()
+print("\n=== 4. Сбой автофинализации НЕ отменяет согласование директора ===")
+# Тип (МФД/МФО) не определить → финализация падает 422 внутри. Заявка обязана
+# остаться на этапе оформления, чтобы её достроили вручную, а не потерять согласование.
+data2 = RequestCreateIn(
+    employee_name="Несуществующий Сотрудник Справочника", payer="ИП Бордей",
+    destination_city="Казань", destination_country="Россия",
+    date_start=d1, date_end=d2, purpose="Решение рабочих вопросов",
+    trip_composition="только билеты", transport_type="ж/д", transport_class="купе")
+out2 = create_request(data2, db, director)
+rid2 = out2["id"]
+if out2["stage"] == Stage.DEPT_HEAD_REVIEW:
+    do_action(rid2, ActionIn(action="approve", expected_stage=Stage.DEPT_HEAD_REVIEW), db, dept_head_user)
+out2 = do_action(rid2, ActionIn(action="approve", expected_stage=Stage.DIRECTOR_REVIEW), db, director)
+check("согласование сохранилось, заявка ждёт ручного оформления",
+      out2["stage"] == Stage.OFFICE_MANAGER, out2["stage"])
+check("«Титул» при сбое не появился",
+      db.scalars(select(FileRecord).where(FileRecord.request_id == rid2,
+                                          FileRecord.file_type == FileRecord.EXCEL_TITUL)).all() == [])
+
+# уборка тестовых заявок
+for _id in (rid, rid2):
+    r = db.get(Request, _id)
+    if r is None:
+        continue
+    for d in r.decisions:
+        db.delete(d)
+    for f in db.scalars(select(FileRecord).where(FileRecord.request_id == _id)).all():
+        db.delete(f)
+    db.delete(r)
 db.commit()
-print(f"\n(тестовая заявка №{rid} удалена)")
+print(f"\n(тестовые заявки №{rid}, №{rid2} удалены)")
 
 print(f"\nИТОГО: OK={ok}, FAIL={fail}")
 sys.exit(1 if fail else 0)
