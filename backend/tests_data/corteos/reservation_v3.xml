@@ -3,10 +3,8 @@
   <soap:Body>
     <GetReservationDetailsV3Response xmlns="http://www.corteos.ru/">
       <GetReservationDetailsV3Result>
-        <Result>
+        <Result Name="Командировка" id_ComplexReserve="7781234" State="finished">
           <OuterId>MFO-42</OuterId>
-          <id_ComplexReserve>7781234</id_ComplexReserve>
-          <State>finished</State>
           <Files>
             <FileContainer>
               <Caption>Билет Москва - Санкт-Петербург</Caption>

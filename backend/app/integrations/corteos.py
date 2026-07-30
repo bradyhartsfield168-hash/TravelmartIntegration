@@ -40,6 +40,16 @@ def _text(node, tag: str) -> str | None:
     return None
 
 
+def _attr(node, name: str) -> str | None:
+    """Значение атрибута у любого узла поддерева (не только у самого node) — контейнер
+    командировки (`Result`) отдаёт id_ComplexReserve/State атрибутами, а не тегами;
+    пространство имён у атрибутов партнёр не проставляет."""
+    for el in node.iter():
+        if name in el.attrib and el.attrib[name].strip():
+            return el.attrib[name].strip()
+    return None
+
+
 def _date(value: str | None) -> date | None:
     if not value:
         return None
@@ -66,7 +76,9 @@ def parse_reservation(xml_text: str) -> ParsedReservation:
     root = ET.fromstring(xml_text)
     result = ParsedReservation()
     result.outer_id = _text(root, "OuterId")
-    result.trip_number = _text(root, "id_ComplexReserve")
+    # контракт: id_ComplexReserve — атрибут контейнера Result; запасной путь через тег
+    # оставлен на случай, если другая версия метода отдаст его элементом.
+    result.trip_number = _attr(root, "id_ComplexReserve") or _text(root, "id_ComplexReserve")
 
     fact = BookingFact(trip_number=result.trip_number)
     nights = 0
