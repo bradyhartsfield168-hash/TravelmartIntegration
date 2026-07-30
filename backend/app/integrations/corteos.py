@@ -10,9 +10,11 @@ import base64
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from xml.etree import ElementTree as ET
+from xml.sax.saxutils import escape as _xml_escape
 
+from app.core.config import settings
 from app.services.booking_fact import BookingFact
 
 log = logging.getLogger("portal.corteos")
@@ -145,3 +147,123 @@ def _extract_pdfs(root) -> list[tuple[str, bytes]]:
         except Exception:
             log.warning("Не раскодировали вложение %r", caption)
     return out
+
+
+# --- Разговор по сети ---------------------------------------------------------
+# Библиотеку SOAP не ставим: запросов всего четыре, а лишняя зависимость на закрытом
+# сервере — лишняя боль при переносе. Тот же подход, что у клиента 1С.
+import urllib.request
+from threading import Lock
+
+_token: tuple[str, datetime] | None = None   # (значение, до какого времени годен)
+_token_lock = Lock()
+
+
+def _call(url: str, action: str, body: str) -> str | None:
+    """Отправляет запрос и возвращает ответ. Ошибка — не исключение наружу, а None:
+    сбой у партнёра не должен ронять ни опрос, ни согласование."""
+    request = urllib.request.Request(
+        url, data=body.encode("utf-8"),
+        headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": action})
+    try:
+        # проверка сертификата — штатная: адреса партнёра её проходят (проверено 30.07),
+        # отключать её ради «чтобы точно заработало» нельзя — это открытая дверь для подмены
+        with urllib.request.urlopen(request, timeout=settings.CORTEOS_TIMEOUT) as answer:
+            return answer.read().decode("utf-8")
+    except Exception as exc:
+        # в сообщении об ошибке — только имя метода и текст исключения urllib, без URL с
+        # параметрами и уж тем более без пароля: он в body, а не в exc/URL
+        log.warning("Демлинк не ответил (%s): %s", action.rsplit("/", 1)[-1], exc)
+        return None
+
+
+def get_token() -> str | None:
+    """Токен на сутки; пока не истёк — переиспользуем, чтобы не логиниться на каждый запрос."""
+    global _token
+    if not settings.CORTEOS_ENABLED or not settings.CORTEOS_LOGIN:
+        return None
+    with _token_lock:
+        if _token and _token[1] > datetime.now():
+            return _token[0]
+        valid_until = datetime.now() + timedelta(days=1)
+        body = f"""<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <Login xmlns="http://corteos.ru">
+      <Email>{_xml_escape(settings.CORTEOS_LOGIN)}</Email>
+      <Password>{_xml_escape(settings.CORTEOS_PASSWORD)}</Password>
+      <validityDate>{valid_until.strftime('%Y-%m-%dT%H:%M:%S')}</validityDate>
+    </Login>
+  </soap:Body>
+</soap:Envelope>"""
+        answer = _call(settings.CORTEOS_AUTH_URL, "http://corteos.ru/Login", body)
+        if not answer:
+            return None
+        value = _text(ET.fromstring(answer), "TokenValue")
+        if not value:
+            log.warning("Партнёр не дал токен — проверьте CORTEOS_LOGIN/CORTEOS_PASSWORD")
+            return None
+        # обновляем чуть раньше срока, чтобы не попасть в момент истечения
+        _token = (value, valid_until - timedelta(minutes=10))
+        return value
+
+
+def fetch_reservation(id_reserve: int = 0, id_complex: int = 0) -> ParsedReservation | None:
+    """Подробности заказа или всей командировки. Ноль означает «не указано»."""
+    token = get_token()
+    if not token:
+        return None
+    body = f"""<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Header><AuthHeader xmlns="http://www.corteos.ru/"><Token>{_xml_escape(token)}</Token></AuthHeader></soap:Header>
+  <soap:Body>
+    <GetReservationDetailsV3 xmlns="http://www.corteos.ru/">
+      <id_Reserve>{int(id_reserve)}</id_Reserve>
+      <id_ComplexReserve>{int(id_complex)}</id_ComplexReserve>
+    </GetReservationDetailsV3>
+  </soap:Body>
+</soap:Envelope>"""
+    answer = _call(settings.CORTEOS_ORDERS_URL,
+                   "http://www.corteos.ru/GetReservationDetailsV3", body)
+    if not answer:
+        return None
+    try:
+        return parse_reservation(answer)
+    except ET.ParseError as exc:
+        log.warning("Ответ партнёра не разобран: %s", exc)
+        return None
+
+
+def list_changed_reserves(hours: int = 24) -> list[int]:
+    """Номера заказов, у которых за последние `hours` менялось состояние."""
+    token = get_token()
+    if not token:
+        return []
+    end = datetime.now()
+    start = end - timedelta(hours=hours)
+    body = f"""<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Header><AuthHeader xmlns="http://www.corteos.ru/"><Token>{_xml_escape(token)}</Token></AuthHeader></soap:Header>
+  <soap:Body>
+    <GetReservesStateChangeList xmlns="http://www.corteos.ru/">
+      <dateStart>{start.strftime('%Y-%m-%dT%H:%M:%S')}</dateStart>
+      <dateEnd>{end.strftime('%Y-%m-%dT%H:%M:%S')}</dateEnd>
+      <id_Reserve xsi:nil="true" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"/>
+    </GetReservesStateChangeList>
+  </soap:Body>
+</soap:Envelope>"""
+    answer = _call(settings.CORTEOS_ORDERS_URL,
+                   "http://www.corteos.ru/GetReservesStateChangeList", body)
+    if not answer:
+        return []
+    try:
+        root = ET.fromstring(answer)
+    except ET.ParseError as exc:
+        log.warning("Список изменений не разобран: %s", exc)
+        return []
+    numbers = []
+    for change in _children(root, "StableSimpleReserveStateChanges"):
+        value = _text(change, "id_Reserve")
+        if value and value.isdigit() and int(value) not in numbers:
+            numbers.append(int(value))
+    return numbers

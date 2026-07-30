@@ -100,6 +100,22 @@ class Settings(BaseSettings):
     BACKUP_INTERVAL_HOURS: int = 24     # как часто делать копию
     BACKUP_EXTRA_DIR: str = ""          # запасной каталог (сетевая папка); пусто = не дублировать
 
+    # --- Демлинк (платформа Corteos): чтение брони и переход с предзаполнением ---
+    # Пока CORTEOS_ENABLED=false портал в сеть не ходит вовсе. Для включения нужны от
+    # партнёра ДВЕ вещи: учётка на чтение (LOGIN/PASSWORD) и ключ группы для перехода
+    # (GROUP_ID/GROUP_KEY). Адреса ниже — демо-среда, они же указаны в их документации.
+    CORTEOS_ENABLED: bool = False
+    CORTEOS_AUTH_URL: str = "https://stage1.corteos.ru/XmlGate/V3/Authorization.asmx"
+    CORTEOS_ORDERS_URL: str = "https://stage1.corteos.ru/XmlGate/EndCustomer/EndCustomerAPI.asmx"
+    CORTEOS_SSO_URL: str = "http://test.sso.corteos.ru/XmlGate/DataService.asmx"
+    CORTEOS_PORTAL_URL: str = ""        # адрес личного кабинета: на него ведёт ссылка перехода
+    CORTEOS_LOGIN: str = ""             # почта учётной записи — только в .env
+    CORTEOS_PASSWORD: str = ""          # пароль — только в .env
+    CORTEOS_GROUP_ID: int = 0           # id_Group от партнёра
+    CORTEOS_GROUP_KEY: str = ""         # GroupSecurityKey — только в .env
+    CORTEOS_POLL_SECONDS: int = 300     # как часто спрашивать об изменениях
+    CORTEOS_TIMEOUT: int = 30
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 

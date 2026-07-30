@@ -148,5 +148,12 @@ names5 = [name for name, _ in r5.pdfs]
 check("одинаковые подписи — разные имена файлов", len(set(names5)) == len(names5),
       f"получено {names5}")
 
+print("\n=== 3. Выключатель (CORTEOS_ENABLED=false) ===")
+from app.core.config import settings
+from app.integrations import corteos
+settings.CORTEOS_ENABLED = False
+check("при выключенной интеграции заказ не запрашивается", corteos.fetch_reservation(id_complex=1) is None)
+check("при выключенной интеграции список изменений пуст", corteos.list_changed_reserves() == [])
+
 print(f"\nИтого: OK={ok}, FAIL={fail}")
 sys.exit(1 if fail else 0)
