@@ -3,7 +3,8 @@
 Живых вызовов к партнёру НЕТ — всё на записанных образцах.
 Запуск: python test_corteos.py"""
 import io, sys
-from datetime import date
+import urllib.error
+from datetime import date, datetime, timedelta
 from pathlib import Path
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
@@ -154,6 +155,62 @@ from app.integrations import corteos
 settings.CORTEOS_ENABLED = False
 check("при выключенной интеграции заказ не запрашивается", corteos.fetch_reservation(id_complex=1) is None)
 check("при выключенной интеграции список изменений пуст", corteos.list_changed_reserves() == [])
+
+print("\n=== 4. Срок жизни токена ===")
+# Сеть не трогаем: подменяем corteos._call на функцию, отдающую заготовленный ответ.
+settings.CORTEOS_ENABLED = True
+settings.CORTEOS_LOGIN = "test@example.ru"
+settings.CORTEOS_PASSWORD = "x"
+_orig_call = corteos._call
+
+TOKEN_WITH_DATE = """<?xml version="1.0"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body><LoginResponse><LoginResult>
+    <TokenValue>ABC123</TokenValue>
+    <DateValid>2099-01-01T10:00:00</DateValid>
+  </LoginResult></LoginResponse></soap:Body>
+</soap:Envelope>"""
+corteos._token = None
+corteos._call = lambda *a, **k: TOKEN_WITH_DATE
+token = corteos.get_token()
+expected = datetime(2099, 1, 1, 10, 0, 0) - timedelta(minutes=10)
+check("срок токена взят из DateValid ответа партнёра", token == "ABC123"
+      and corteos._token is not None and corteos._token[1] == expected,
+      f"получено token={token!r} valid_until={corteos._token[1] if corteos._token else None}")
+
+TOKEN_NO_DATE = """<?xml version="1.0"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body><LoginResponse><LoginResult>
+    <TokenValue>DEF456</TokenValue>
+  </LoginResult></LoginResponse></soap:Body>
+</soap:Envelope>"""
+corteos._token = None
+before = datetime.now()
+corteos._call = lambda *a, **k: TOKEN_NO_DATE
+token2 = corteos.get_token()
+fallback_delta = abs((corteos._token[1] - (before + timedelta(days=1) - timedelta(minutes=10))).total_seconds())
+check("нет DateValid в ответе — работает запасной расчёт (около суток)",
+      token2 == "DEF456" and fallback_delta < 5,
+      f"получено valid_until={corteos._token[1] if corteos._token else None}")
+corteos._call = _orig_call
+corteos._token = None
+
+print("\n=== 5. Сброс токена при отказе авторизации ===")
+# Токен «валиден» по нашим часам, но партнёр отвечает 401 — следующий вызов должен
+# получить новый токен, а не биться в ту же стену до перезапуска сервера.
+corteos._token = ("STALE", datetime.now() + timedelta(hours=1))
+_orig_urlopen = corteos.urllib.request.urlopen
+corteos.urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(
+    urllib.error.HTTPError("http://x", 401, "Unauthorized", None, None))
+try:
+    corteos.fetch_reservation(id_complex=1)
+finally:
+    corteos.urllib.request.urlopen = _orig_urlopen
+check("после отказа авторизации кэш токена сброшен", corteos._token is None,
+      f"получено {corteos._token}")
+
+settings.CORTEOS_ENABLED = False
+corteos._token = None
 
 print(f"\nИтого: OK={ok}, FAIL={fail}")
 sys.exit(1 if fail else 0)

@@ -152,6 +152,7 @@ def _extract_pdfs(root) -> list[tuple[str, bytes]]:
 # --- Разговор по сети ---------------------------------------------------------
 # Библиотеку SOAP не ставим: запросов всего четыре, а лишняя зависимость на закрытом
 # сервере — лишняя боль при переносе. Тот же подход, что у клиента 1С.
+import urllib.error
 import urllib.request
 from threading import Lock
 
@@ -171,6 +172,15 @@ def _call(url: str, action: str, body: str) -> str | None:
         with urllib.request.urlopen(request, timeout=settings.CORTEOS_TIMEOUT) as answer:
             return answer.read().decode("utf-8")
     except Exception as exc:
+        # отказ по авторизации (наш токен партнёр больше не принимает, хотя по нашим часам
+        # он ещё не истёк) — сбрасываем кэш, чтобы следующий вызов получил новый токен,
+        # а не бился в ту же стену до перезапуска сервера
+        if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403):
+            # без блокировки: это просто сброс на None (атомарно под GIL), а взятие
+            # _token_lock здесь же — прямой дедлок, если 401 пришёл на сам Login,
+            # который вызывается из get_token уже ПОД этим локом
+            global _token
+            _token = None
         # в сообщении об ошибке — только имя метода и текст исключения urllib, без URL с
         # параметрами и уж тем более без пароля: он в body, а не в exc/URL
         log.warning("Демлинк не ответил (%s): %s", action.rsplit("/", 1)[-1], exc)
@@ -199,10 +209,21 @@ def get_token() -> str | None:
         answer = _call(settings.CORTEOS_AUTH_URL, "http://corteos.ru/Login", body)
         if not answer:
             return None
-        value = _text(ET.fromstring(answer), "TokenValue")
+        root = ET.fromstring(answer)
+        value = _text(root, "TokenValue")
         if not value:
             log.warning("Партнёр не дал токен — проверьте CORTEOS_LOGIN/CORTEOS_PASSWORD")
             return None
+        # срок годности берём из ответа партнёра (DateValid) — так надёжнее нашего расчёта
+        # «сутки от сейчас»: если партнёр выдаст токен короче, мы об этом узнаем и не будем
+        # молча долбиться протухшим токеном до перезапуска. Свой расчёт — только запасной
+        # вариант, если поля нет или оно не разобралось.
+        raw_valid = _text(root, "DateValid")
+        if raw_valid:
+            try:
+                valid_until = datetime.fromisoformat(raw_valid.replace("Z", ""))
+            except ValueError:
+                log.warning("Не разобрали DateValid=%r от партнёра — используем расчётный срок", raw_valid)
         # обновляем чуть раньше срока, чтобы не попасть в момент истечения
         _token = (value, valid_until - timedelta(minutes=10))
         return value
