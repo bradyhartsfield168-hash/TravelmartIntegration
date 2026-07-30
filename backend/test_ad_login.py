@@ -595,14 +595,22 @@ settings.LDAP_BIND_PASSWORD = ""
 rl_login = "rate.limit.test.user"
 addr_a, addr_b = "10.0.0.11", "10.0.0.22"
 try:
-    for i in range(5):
+    # Предел обязан быть НИЖЕ доменного порога блокировки (в mfo.local это 3):
+    # третья неудачная попытка не должна дойти до домена, иначе он запрёт учётку.
+    from app.services import ad_login as _rl_mod
+    check("предел попыток ниже доменного порога блокировки (3)", _rl_mod._RATE_LIMIT_MAX < 3,
+          _rl_mod._RATE_LIMIT_MAX)
+    check("окно подсчёта не короче доменного (10 минут)", _rl_mod._RATE_LIMIT_WINDOW_SEC >= 10 * 60,
+          _rl_mod._RATE_LIMIT_WINDOW_SEC)
+    for i in range(_rl_mod._RATE_LIMIT_MAX):
         result = ad_password_login(rl_login, "неверный", client_addr=addr_a)
-        check(f"адрес A, попытка {i + 1}/5 не блокируется лимитом (входа всё равно нет)", result is None)
+        check(f"адрес A, попытка {i + 1}/{_rl_mod._RATE_LIMIT_MAX} доходит до домена "
+              f"(входа всё равно нет)", result is None)
     try:
         ad_password_login(rl_login, "неверный", client_addr=addr_a)
-        check("адрес A, 6-я попытка подряд -> TooManyAttempts", False)
+        check("следующая попытка портал НЕ отдаёт домену -> TooManyAttempts", False)
     except TooManyAttempts:
-        check("адрес A, 6-я попытка подряд -> TooManyAttempts", True)
+        check("следующая попытка портал НЕ отдаёт домену -> TooManyAttempts", True)
 
     # Само исправление: тот же логин, но запрос с ДРУГОГО адреса — не заблокирован
     # чужими попытками (раньше был бы заблокирован, т.к. лимит был общим на логин).
