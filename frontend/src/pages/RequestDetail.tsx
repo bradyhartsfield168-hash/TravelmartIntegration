@@ -10,6 +10,7 @@ import {
   api, addFactComment, errorText, type AvailableAction, type LimitLine, type LimitResult, type RequestDetail, type User,
 } from '../api'
 import { OVERALL_TAG, overallColor, LINE_TAG, lineColor } from '../limits-ui'
+import { PROVIDER } from '../provider'
 
 const statusColor: Record<string, string> = {
   'В процессе': 'blue',
@@ -27,9 +28,7 @@ const NOTIFY_ROLES: { key: string; title: string; def: string }[] = [
   { key: 'employee', title: 'Командируемый сотрудник', def: 'почта из заявки' },
 ]
 
-// Адрес сайта TravelMart для этапа оформления (схема-«мостик»: оформляем у них,
-// отмечаем у нас; при подключении API этот шаг станет автоматическим)
-const TRAVELMART_URL = 'https://smart.travelmart.ru'
+// Название и адрес поставщика — в src/provider.ts, одно место на весь интерфейс.
 
 // Кнопки с «положительным» действием — синие, отказы — красные
 const dangerActions = new Set(['reject', 'return'])
@@ -285,9 +284,9 @@ export default function RequestDetailPage() {
         <div style={{ marginLeft: 'auto' }}>
           <Space wrap>
             {!isEmployee && <Button onClick={openNotify}>Получатели писем</Button>}
-            {req.stage === 'office_manager' && (
-              <Button href={TRAVELMART_URL} target="_blank" rel="noopener noreferrer">
-                Перейти в TravelMart ↗
+            {req.stage === 'office_manager' && PROVIDER.url && (
+              <Button href={PROVIDER.url} target="_blank" rel="noopener noreferrer">
+                Перейти в {PROVIDER.name} ↗
               </Button>
             )}
             {actions.map((a) => (
@@ -400,14 +399,14 @@ export default function RequestDetailPage() {
           {officeStage && (
             <Card title="Оформление командировки">
               <Space direction="vertical" size={12} style={{ width: '100%' }}>
-                <Alert type="info" showIcon
-                  message="Как оформить командировку"
-                  description={'1) Нажмите «Перейти в TravelMart» и оформите заказ на сайте. '
-                    + '2) Заполните форму ниже и приложите PDF-билеты — '
-                    + 'портал сам сформирует «Титул», отправит билеты сотруднику и создаст командировку в 1С.'} />
+                <Alert type="warning" showIcon
+                  message="Заявка не оформилась автоматически"
+                  description={'Обычно портал оформляет командировку сам сразу после согласования '
+                    + 'директора. Здесь автоматика не справилась — причина в письме, которое ушло '
+                    + 'директору. Заполните форму ниже вручную, чтобы достроить заявку.'} />
                 <Typography.Text>
-                  Введите данные оформления с сайта TravelMart и приложите PDF-билеты. После нажатия
-                  кнопки портал сформирует «Титул», отправит билеты сотруднику, письмо в бухгалтерию
+                  Введите данные оформления и приложите PDF-билеты. После нажатия кнопки портал
+                  сформирует «Титул», отправит билеты сотруднику, письмо в бухгалтерию
                   и создаст командировку в 1С:ЗУП — заявка перейдёт в статус «На подписании в СБИС».
                 </Typography.Text>
                 <Space wrap align="start">
@@ -608,9 +607,9 @@ export default function RequestDetailPage() {
         {modal?.action === 'approve' && req.stage === 'director_review' && (
           <Alert type="warning" showIcon style={{ marginBottom: 12 }}
             message="Вы уверены в согласовании командировки?"
-            description="После вашего согласия заявка перейдёт офис-менеджеру для оформления
-              билетов в TravelMart. Билеты и ваучер на проживание (если оформлялся отель)
-              будут отправлены сотруднику после оформления." />
+            description="После вашего согласия портал сразу оформит командировку сам: сформирует
+              «Титул», отправит письма и создаст документ в 1С:ЗУП — заявка перейдёт в статус
+              «На подписании в СБИС». Отдельного шага оформления больше нет." />
         )}
         <Typography.Paragraph>
           {modal?.comment_required

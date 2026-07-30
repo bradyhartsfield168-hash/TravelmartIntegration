@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     MAIL_IMAP_PASSWORD: str = ""                # пароль ящика — только в .env
     MAIL_IMAP_FOLDER: str = "INBOX"
     # Отправители писем-отбивок/билетов (через запятую); пусто = не фильтровать по отправителю.
+    # ⚠️ Домены СТАРОГО поставщика (TravelMart/Vipservice) — с ним больше не работаем
+    # (решение владельца 2026-07-30). Вписать домен, с которого шлёт письма Демлинк,
+    # иначе фильтр отсеет настоящие отбивки. Пусто = принимать письма от кого угодно.
     MAIL_TRAVELMART_SENDERS: str = "travelmart.ru,smart.travelmart.ru,vipservice.ru,advantage"
     MAIL_POLL_SECONDS: int = 120                # как часто опрашивать ящик (фоновая задача)
 

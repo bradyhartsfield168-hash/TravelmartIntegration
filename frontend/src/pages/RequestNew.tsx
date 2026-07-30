@@ -9,6 +9,7 @@ import { useNavigate } from 'react-router-dom'
 import dayjs, { type Dayjs } from 'dayjs'
 import { api, errorText, type LimitResult, type LimitLine } from '../api'
 import { OVERALL_TAG, LINE_TAG, lineColor } from '../limits-ui'
+import { PROVIDER } from '../provider'
 
 interface FormValues {
   external_id?: string
@@ -36,9 +37,9 @@ const PURPOSES = [
   { value: 'Обучение' },
 ]
 
-// Сайт TravelMart — сотрудник подбирает там билеты/отель, затем возвращается на портал
+// Сайт поставщика — сотрудник подбирает там билеты/отель, затем возвращается на портал
 // и вписывает № командировки (схема-«мостик»; при подключении API станет автоматически).
-const TRAVELMART_URL = 'https://smart.travelmart.ru'
+// Название и адрес — в src/provider.ts, одно место на весь интерфейс.
 
 // Классы билета зависят от вида транспорта
 const CLASS_OPTIONS: Record<string, { value: string }[]> = {
@@ -67,22 +68,22 @@ export default function RequestNew() {
   const noTickets = composition === 'только отель'
   const noHotel = composition === 'только билеты'
 
-  // «Возврат из TravelMart»: открываем сайт в новой вкладке; когда сотрудник
+  // «Возврат от поставщика»: открываем его сайт в новой вкладке; когда сотрудник
   // возвращается на нашу вкладку — показываем окно-подсказку продолжить заявку.
-  // (Настоящий авто-редирект с их сайта возможен только через платный SSO их
-  // платформы; это — рабочий аналог целиком на нашей стороне.)
-  const wentToTravelmart = useRef(false)
+  // (Настоящий авто-редирект с их стороны возможен только через SSO их платформы;
+  // это — рабочий аналог целиком на нашей стороне.)
+  const wentToProvider = useRef(false)
   const [returnPromptOpen, setReturnPromptOpen] = useState(false)
 
-  const openTravelmart = () => {
-    wentToTravelmart.current = true
-    window.open(TRAVELMART_URL, '_blank', 'noopener,noreferrer')
+  const openProvider = () => {
+    wentToProvider.current = true
+    window.open(PROVIDER.url, '_blank', 'noopener,noreferrer')
   }
 
   useEffect(() => {
     const onBack = () => {
-      if (wentToTravelmart.current && document.visibilityState === 'visible') {
-        wentToTravelmart.current = false
+      if (wentToProvider.current && document.visibilityState === 'visible') {
+        wentToProvider.current = false
         setReturnPromptOpen(true)
       }
     }
@@ -143,8 +144,12 @@ export default function RequestNew() {
       <Alert type="info" showIcon style={{ marginBottom: 16 }}
         message={
           <Space wrap>
-            <span>Сначала подберите билеты и отель в TravelMart, затем впишите № командировки сюда.</span>
-            <Button size="small" type="primary" onClick={openTravelmart}>Перейти в TravelMart ↗</Button>
+            <span>Сначала подберите билеты и отель в {PROVIDER.name}, затем впишите № командировки сюда.</span>
+            {PROVIDER.url && (
+              <Button size="small" type="primary" onClick={openProvider}>
+                Перейти в {PROVIDER.name} ↗
+              </Button>
+            )}
           </Space>
         } />
       <Form<FormValues> form={form} layout="vertical" onFinish={onFinish}
@@ -252,7 +257,7 @@ export default function RequestNew() {
         <Row gutter={16} align="bottom">
           <Col span={6}>
             <Form.Item name="external_id" label="№ командировки"
-              tooltip="Номер, который присвоил сайт TravelMart после подбора билетов">
+              tooltip={`Номер, который присвоил сайт ${PROVIDER.name} после подбора билетов`}>
               <Input placeholder="6822975" />
             </Form.Item>
           </Col>
@@ -273,21 +278,21 @@ export default function RequestNew() {
       </Form>
     </Card>
 
-    {/* Окно-подсказка: сотрудник вернулся из TravelMart */}
+    {/* Окно-подсказка: сотрудник вернулся от поставщика */}
     <Modal
       open={returnPromptOpen}
-      title="С возвращением из TravelMart!"
+      title={`С возвращением из ${PROVIDER.name}!`}
       okText="Продолжить заявку"
       cancelText="Ещё не оформил"
       onOk={() => setReturnPromptOpen(false)}
       onCancel={() => setReturnPromptOpen(false)}
     >
       <Typography.Paragraph>
-        Оформили билеты и гостиницу? Впишите <b>№ командировки из TravelMart</b> и заполните
+        Оформили билеты и гостиницу? Впишите <b>№ командировки из {PROVIDER.name}</b> и заполните
         остальные поля — заявка уйдёт на согласование.
       </Typography.Paragraph>
       <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-        Если ещё не закончили — вернитесь на вкладку TravelMart и завершите подбор.
+        Если ещё не закончили — вернитесь на вкладку {PROVIDER.name} и завершите подбор.
       </Typography.Paragraph>
     </Modal>
 
