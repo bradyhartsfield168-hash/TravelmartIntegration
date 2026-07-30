@@ -106,6 +106,30 @@ def _start_mail_poller():
     threading.Thread(target=_loop, daemon=True, name="mail-poller").start()
 
 
+# --- Фоновое чтение брони у Демлинка (платформа Corteos) ---
+# Запускается ТОЛЬКО при CORTEOS_ENABLED=true (после получения доступов от партнёра).
+# Опрашиваем изменения сами — приём их сигнала на наш адрес не нужен, а значит не нужны
+# ни внешний статический IP, ни HTTPS, ни заявка в IT.
+@app.on_event("startup")
+def _start_corteos_poller():
+    from app.core.config import settings as _s
+    if not _s.CORTEOS_ENABLED:
+        return
+    import threading, time
+
+    def _loop():
+        from app.services.booking_sync import poll_and_apply
+        while True:
+            try:
+                with SessionLocal() as db:
+                    poll_and_apply(db)
+            except Exception:
+                log.exception("Сбой чтения брони у поставщика")  # сервер не роняем
+            time.sleep(max(60, _s.CORTEOS_POLL_SECONDS))
+
+    threading.Thread(target=_loop, daemon=True, name="corteos-poller").start()
+
+
 @app.get("/api/health")
 def health():
     """Проверка, что сервер жив."""
