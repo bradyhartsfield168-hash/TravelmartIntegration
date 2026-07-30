@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.models import Request, FileRecord, Stage
+from app.models.models import Request, Stage
 from app.services.excel_service import STORAGE_DIR
 from app.services.pdf_service import attach_ticket_pdfs
 
@@ -178,12 +178,6 @@ def fetch_travelmart_messages(mark_seen: bool = False, limit: int = 50) -> list[
 
 
 # ----------------------------- Подстановка в заявку -----------------------------
-
-def _request_dir(request_id: int) -> Path:
-    d = STORAGE_DIR / "requests" / str(request_id)
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
 
 def _match_request(db: Session, mail: ParsedMail) -> Request | None:
     """Ищет заявку, к которой относится письмо: сначала по № командировки (external_id),
