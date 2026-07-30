@@ -1,0 +1,911 @@
+<?xml version="1.0" encoding="utf-8"?>
+<wsdl:definitions xmlns:s="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/" xmlns:http="http://schemas.xmlsoap.org/wsdl/http/" xmlns:mime="http://schemas.xmlsoap.org/wsdl/mime/" xmlns:tns="http://www.corteos.ru/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:tm="http://microsoft.com/wsdl/mime/textMatching/" xmlns:soapenc="http://schemas.xmlsoap.org/soap/encoding/" targetNamespace="http://www.corteos.ru/" xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">
+  <wsdl:types>
+    <s:schema elementFormDefault="qualified" targetNamespace="http://www.corteos.ru/">
+      <s:element name="GetReservationDetails">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="1" maxOccurs="1" name="id_Reserve" type="s:int" />
+            <s:element minOccurs="1" maxOccurs="1" name="id_ComplexReserve" type="s:int" />
+            <s:element minOccurs="0" maxOccurs="1" name="AugmentationData" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetReservationDetailsResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="GetReservationDetailsResult" type="tns:GenericApiResponseOfReservationContainerModel" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:complexType name="GenericApiResponseOfReservationContainerModel">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Result" type="tns:ReservationContainerModel" />
+          <s:element minOccurs="0" maxOccurs="1" name="AugmentationData" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Errors" type="tns:ArrayOfString" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ReservationContainerModel">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:ReservationContainerModelBaseOfReservationModelTransportOrderTransportSegment" />
+        </s:complexContent>
+      </s:complexType>
+      <s:complexType name="ReservationContainerModelBaseOfReservationModelTransportOrderTransportSegment">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Reserves" type="tns:ArrayOfReservationModel" />
+          <s:element minOccurs="0" maxOccurs="1" name="OuterId" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Codes" type="tns:ArrayOfCustomerCode" />
+          <s:element minOccurs="0" maxOccurs="1" name="Files" type="tns:ArrayOfFileContainer" />
+        </s:sequence>
+        <s:attribute name="Name" type="s:string" />
+        <s:attribute name="id_ComplexReserve" type="s:int" use="required" />
+        <s:attribute name="State" type="s:string" />
+      </s:complexType>
+      <s:complexType name="ArrayOfReservationModel">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="ReservationModel" nillable="true" type="tns:ReservationModel" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ReservationModel">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:ReservationModelBaseOfTransportOrderTransportSegment" />
+        </s:complexContent>
+      </s:complexType>
+      <s:complexType name="ReservationModelBaseOfTransportOrderTransportSegment">
+        <s:sequence>
+          <s:element minOccurs="1" maxOccurs="1" name="id_Reserve" type="s:int" />
+          <s:element minOccurs="0" maxOccurs="1" name="id_ParentReserve" nillable="true" type="s:int" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_ComplexReserve" nillable="true" type="s:int" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_ReserveType" type="s:int" />
+          <s:element minOccurs="0" maxOccurs="1" name="DateStart" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DateEnd" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="CreationDate" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="CreationTime" type="s:string" />
+          <s:element minOccurs="1" maxOccurs="1" name="Price" type="s:double" />
+          <s:element minOccurs="1" maxOccurs="1" name="OptimalPrice" type="s:double" />
+          <s:element minOccurs="0" maxOccurs="1" name="Currency" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="OptimalPriceCurrency" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="ProviderLocator" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Timelimit" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="TimelimitTime" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Codes" type="tns:ArrayOfCustomerCode" />
+          <s:element minOccurs="0" maxOccurs="1" name="Passengers" type="tns:ArrayOfPassenger" />
+          <s:element minOccurs="0" maxOccurs="1" name="Transport" type="tns:TransportOrder" />
+          <s:element minOccurs="0" maxOccurs="1" name="Hotel" type="tns:HotelOrder" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_ReserveState" type="s:int" />
+          <s:element minOccurs="0" maxOccurs="1" name="TravelPolicy" type="tns:TravelPolicyViolationContainer" />
+          <s:element minOccurs="0" maxOccurs="1" name="Files" type="tns:ArrayOfFileContainer" />
+          <s:element minOccurs="0" maxOccurs="1" name="Comment" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Creator" type="tns:StableClient" />
+          <s:element minOccurs="0" maxOccurs="1" name="MetaDataXML">
+            <s:complexType>
+              <s:sequence>
+                <s:any processContents="lax" />
+              </s:sequence>
+            </s:complexType>
+          </s:element>
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ArrayOfCustomerCode">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="CustomerCode" nillable="true" type="tns:CustomerCode" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="CustomerCode">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="DictionaryName" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Code" type="s:string" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_Person" nillable="true" type="s:int" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_MetaCode" nillable="true" type="s:int" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ArrayOfPassenger">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="Passenger" nillable="true" type="tns:Passenger" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="Passenger">
+        <s:sequence>
+          <s:element minOccurs="1" maxOccurs="1" name="id_Person" type="s:int" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_Passenger" type="s:int" />
+          <s:element minOccurs="0" maxOccurs="1" name="LastName" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="FirstName" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="SurName" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Document" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DocumentType" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Codes" type="tns:ArrayOfCustomerCode" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="TransportOrder">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:TransportOrderBaseOfTransportSegment" />
+        </s:complexContent>
+      </s:complexType>
+      <s:complexType name="TransportOrderBaseOfTransportSegment">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="SelectedTransport" type="tns:ArrayOfTransportSegment" />
+          <s:element minOccurs="0" maxOccurs="1" name="OptimalTransport" type="tns:ArrayOfTransportSegment" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ArrayOfTransportSegment">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="TransportSegment" nillable="true" type="tns:TransportSegment" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="TransportSegment">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="VendorCode" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Number" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="OriginCode" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="OriginCountryCode" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="OriginCountryName" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DestinationCode" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DestinationCountryCode" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DestinationCountryName" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="OriginName" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DestinationName" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DepartureDate" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="ArrivalDate" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="RBD" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="FareBasis" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DepartureTime" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="ArrivalTime" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="TransportCategoryName" type="s:string" />
+          <s:element minOccurs="1" maxOccurs="1" name="SegmentServiceFee" type="s:double" />
+          <s:element minOccurs="1" maxOccurs="1" name="SegmentPrice" type="s:double" />
+          <s:element minOccurs="1" maxOccurs="1" name="SegmentFullPrice" type="s:double" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="HotelOrder">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="SelectedHotel" type="tns:HotelInfo" />
+          <s:element minOccurs="0" maxOccurs="1" name="OptimalHotel" type="tns:HotelInfo" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="HotelInfo">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="HotelCountry" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="HotelCity" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="HotelName" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="HotelAddress" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="RoomName" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="MealName" type="s:string" />
+          <s:element minOccurs="1" maxOccurs="1" name="Stars" type="s:int" />
+          <s:element minOccurs="1" maxOccurs="1" name="Is3D" nillable="true" type="s:boolean" />
+          <s:element minOccurs="0" maxOccurs="1" name="CancelationInfo" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="EarlyArrival" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="EarlyArrivalPrice" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="LateCheckout" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="LateCheckoutPrice" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DefaultCheckInTime" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DefaultCheckOutTime" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="CancelationPolicies" type="tns:ArrayOfExtendedCancelationPolicy" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ArrayOfExtendedCancelationPolicy">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="ExtendedCancelationPolicy" nillable="true" type="tns:ExtendedCancelationPolicy" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ExtendedCancelationPolicy">
+        <s:sequence>
+          <s:element minOccurs="1" maxOccurs="1" name="DateStart" nillable="true" type="s:dateTime" />
+          <s:element minOccurs="1" maxOccurs="1" name="DateEnd" nillable="true" type="s:dateTime" />
+          <s:element minOccurs="1" maxOccurs="1" name="RefundFee" type="s:double" />
+          <s:element minOccurs="1" maxOccurs="1" name="ServiceFee" type="s:double" />
+          <s:element minOccurs="0" maxOccurs="1" name="CurrencyCode" type="s:string" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="TravelPolicyViolationContainer">
+        <s:sequence>
+          <s:element minOccurs="1" maxOccurs="1" name="HasViolations" type="s:boolean" />
+          <s:element minOccurs="0" maxOccurs="1" name="Violations" type="tns:ArrayOfViolation" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ArrayOfViolation">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="Violation" nillable="true" type="tns:Violation" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="Violation">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Policy" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="ViolationText" type="s:string" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ArrayOfFileContainer">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="FileContainer" nillable="true" type="tns:FileContainer" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="FileContainer">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Caption" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="FileExtension" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="FileBase64" type="s:string" />
+          <s:element minOccurs="1" maxOccurs="1" name="IsTravellerDocument" type="s:boolean" />
+          <s:element minOccurs="0" maxOccurs="1" name="ReserveType" type="s:string" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_File" type="s:int" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_FileType" type="s:int" />
+          <s:element minOccurs="0" maxOccurs="1" name="Token" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="SupplierDocumentId" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="TickNum" type="s:string" />
+          <s:element minOccurs="1" maxOccurs="1" name="Date" type="s:dateTime" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="StableClient">
+        <s:attribute name="id_Client" type="s:int" use="required" />
+        <s:attribute name="id_Person" type="s:int" use="required" />
+        <s:attribute name="id_Group" type="s:int" use="required" />
+        <s:attribute name="Email" type="s:string" />
+        <s:attribute name="LastName" type="s:string" />
+        <s:attribute name="FirstName" type="s:string" />
+      </s:complexType>
+      <s:complexType name="ArrayOfString">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="string" nillable="true" type="s:string" />
+        </s:sequence>
+      </s:complexType>
+      <s:element name="AuthHeader" type="tns:AuthHeader" />
+      <s:complexType name="AuthHeader">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Token" type="s:string" />
+        </s:sequence>
+        <s:anyAttribute />
+      </s:complexType>
+      <s:element name="GetReservationDetailsV2">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="1" maxOccurs="1" name="id_Reserve" type="s:int" />
+            <s:element minOccurs="1" maxOccurs="1" name="id_ComplexReserve" type="s:int" />
+            <s:element minOccurs="0" maxOccurs="1" name="AugmentationData" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetReservationDetailsV2Response">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="GetReservationDetailsV2Result" type="tns:GenericApiResponseOfReservationContainerModelV2" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:complexType name="GenericApiResponseOfReservationContainerModelV2">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Result" type="tns:ReservationContainerModelV2" />
+          <s:element minOccurs="0" maxOccurs="1" name="AugmentationData" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Errors" type="tns:ArrayOfString" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ReservationContainerModelV2">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:ReservationContainerModelBaseOfReservationModelV2TransportOrderV2TransportSegmentV2" />
+        </s:complexContent>
+      </s:complexType>
+      <s:complexType name="ReservationContainerModelBaseOfReservationModelV2TransportOrderV2TransportSegmentV2">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Reserves" type="tns:ArrayOfReservationModelV2" />
+          <s:element minOccurs="0" maxOccurs="1" name="OuterId" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Codes" type="tns:ArrayOfCustomerCode" />
+          <s:element minOccurs="0" maxOccurs="1" name="Files" type="tns:ArrayOfFileContainer" />
+        </s:sequence>
+        <s:attribute name="Name" type="s:string" />
+        <s:attribute name="id_ComplexReserve" type="s:int" use="required" />
+        <s:attribute name="State" type="s:string" />
+      </s:complexType>
+      <s:complexType name="ArrayOfReservationModelV2">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="ReservationModelV2" nillable="true" type="tns:ReservationModelV2" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ReservationModelV2">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:ReservationModelBaseOfTransportOrderV2TransportSegmentV2" />
+        </s:complexContent>
+      </s:complexType>
+      <s:complexType name="ReservationModelBaseOfTransportOrderV2TransportSegmentV2">
+        <s:sequence>
+          <s:element minOccurs="1" maxOccurs="1" name="id_Reserve" type="s:int" />
+          <s:element minOccurs="0" maxOccurs="1" name="id_ParentReserve" nillable="true" type="s:int" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_ComplexReserve" nillable="true" type="s:int" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_ReserveType" type="s:int" />
+          <s:element minOccurs="0" maxOccurs="1" name="DateStart" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DateEnd" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="CreationDate" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="CreationTime" type="s:string" />
+          <s:element minOccurs="1" maxOccurs="1" name="Price" type="s:double" />
+          <s:element minOccurs="1" maxOccurs="1" name="OptimalPrice" type="s:double" />
+          <s:element minOccurs="0" maxOccurs="1" name="Currency" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="OptimalPriceCurrency" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="ProviderLocator" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Timelimit" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="TimelimitTime" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Codes" type="tns:ArrayOfCustomerCode" />
+          <s:element minOccurs="0" maxOccurs="1" name="Passengers" type="tns:ArrayOfPassenger" />
+          <s:element minOccurs="0" maxOccurs="1" name="Transport" type="tns:TransportOrderV2" />
+          <s:element minOccurs="0" maxOccurs="1" name="Hotel" type="tns:HotelOrder" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_ReserveState" type="s:int" />
+          <s:element minOccurs="0" maxOccurs="1" name="TravelPolicy" type="tns:TravelPolicyViolationContainer" />
+          <s:element minOccurs="0" maxOccurs="1" name="Files" type="tns:ArrayOfFileContainer" />
+          <s:element minOccurs="0" maxOccurs="1" name="Comment" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Creator" type="tns:StableClient" />
+          <s:element minOccurs="0" maxOccurs="1" name="MetaDataXML">
+            <s:complexType>
+              <s:sequence>
+                <s:any processContents="lax" />
+              </s:sequence>
+            </s:complexType>
+          </s:element>
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="TransportOrderV2">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:TransportOrderBaseOfTransportSegmentV2" />
+        </s:complexContent>
+      </s:complexType>
+      <s:complexType name="TransportOrderBaseOfTransportSegmentV2">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="SelectedTransport" type="tns:ArrayOfTransportSegmentV2" />
+          <s:element minOccurs="0" maxOccurs="1" name="OptimalTransport" type="tns:ArrayOfTransportSegmentV2" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ArrayOfTransportSegmentV2">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="TransportSegmentV2" nillable="true" type="tns:TransportSegmentV2" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="TransportSegmentV2">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:TransportSegment">
+            <s:sequence>
+              <s:element minOccurs="0" maxOccurs="1" name="DeparturePoint" type="s:string" />
+              <s:element minOccurs="0" maxOccurs="1" name="ArrivalPoint" type="s:string" />
+              <s:element minOccurs="0" maxOccurs="1" name="MetaDataXML">
+                <s:complexType>
+                  <s:sequence>
+                    <s:any processContents="lax" />
+                  </s:sequence>
+                </s:complexType>
+              </s:element>
+            </s:sequence>
+          </s:extension>
+        </s:complexContent>
+      </s:complexType>
+      <s:element name="GetReservationDetailsV3">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="1" maxOccurs="1" name="id_Reserve" type="s:int" />
+            <s:element minOccurs="1" maxOccurs="1" name="id_ComplexReserve" type="s:int" />
+            <s:element minOccurs="0" maxOccurs="1" name="AugmentationData" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetReservationDetailsV3Response">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="GetReservationDetailsV3Result" type="tns:GenericApiResponseOfReservationContainerModelV3" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:complexType name="GenericApiResponseOfReservationContainerModelV3">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Result" type="tns:ReservationContainerModelV3" />
+          <s:element minOccurs="0" maxOccurs="1" name="AugmentationData" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Errors" type="tns:ArrayOfString" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ReservationContainerModelV3">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:ReservationContainerModelBaseOfReservationModelV3TransportOrderV3TransportSegmentV3" />
+        </s:complexContent>
+      </s:complexType>
+      <s:complexType name="ReservationContainerModelBaseOfReservationModelV3TransportOrderV3TransportSegmentV3">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Reserves" type="tns:ArrayOfReservationModelV3" />
+          <s:element minOccurs="0" maxOccurs="1" name="OuterId" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Codes" type="tns:ArrayOfCustomerCode" />
+          <s:element minOccurs="0" maxOccurs="1" name="Files" type="tns:ArrayOfFileContainer" />
+        </s:sequence>
+        <s:attribute name="Name" type="s:string" />
+        <s:attribute name="id_ComplexReserve" type="s:int" use="required" />
+        <s:attribute name="State" type="s:string" />
+      </s:complexType>
+      <s:complexType name="ArrayOfReservationModelV3">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="ReservationModelV3" nillable="true" type="tns:ReservationModelV3" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ReservationModelV3">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:ReservationModelBaseOfTransportOrderV3TransportSegmentV3">
+            <s:sequence>
+              <s:element minOccurs="0" maxOccurs="1" name="ServiceAgency" type="s:string" />
+              <s:element minOccurs="0" maxOccurs="1" name="AgentOperator" type="s:string" />
+              <s:element minOccurs="0" maxOccurs="1" name="AgentOperatorEmail" type="s:string" />
+            </s:sequence>
+          </s:extension>
+        </s:complexContent>
+      </s:complexType>
+      <s:complexType name="ReservationModelBaseOfTransportOrderV3TransportSegmentV3">
+        <s:sequence>
+          <s:element minOccurs="1" maxOccurs="1" name="id_Reserve" type="s:int" />
+          <s:element minOccurs="0" maxOccurs="1" name="id_ParentReserve" nillable="true" type="s:int" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_ComplexReserve" nillable="true" type="s:int" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_ReserveType" type="s:int" />
+          <s:element minOccurs="0" maxOccurs="1" name="DateStart" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="DateEnd" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="CreationDate" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="CreationTime" type="s:string" />
+          <s:element minOccurs="1" maxOccurs="1" name="Price" type="s:double" />
+          <s:element minOccurs="1" maxOccurs="1" name="OptimalPrice" type="s:double" />
+          <s:element minOccurs="0" maxOccurs="1" name="Currency" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="OptimalPriceCurrency" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="ProviderLocator" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Timelimit" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="TimelimitTime" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Codes" type="tns:ArrayOfCustomerCode" />
+          <s:element minOccurs="0" maxOccurs="1" name="Passengers" type="tns:ArrayOfPassenger" />
+          <s:element minOccurs="0" maxOccurs="1" name="Transport" type="tns:TransportOrderV3" />
+          <s:element minOccurs="0" maxOccurs="1" name="Hotel" type="tns:HotelOrder" />
+          <s:element minOccurs="1" maxOccurs="1" name="id_ReserveState" type="s:int" />
+          <s:element minOccurs="0" maxOccurs="1" name="TravelPolicy" type="tns:TravelPolicyViolationContainer" />
+          <s:element minOccurs="0" maxOccurs="1" name="Files" type="tns:ArrayOfFileContainer" />
+          <s:element minOccurs="0" maxOccurs="1" name="Comment" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Creator" type="tns:StableClient" />
+          <s:element minOccurs="0" maxOccurs="1" name="MetaDataXML">
+            <s:complexType>
+              <s:sequence>
+                <s:any processContents="lax" />
+              </s:sequence>
+            </s:complexType>
+          </s:element>
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="TransportOrderV3">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:TransportOrderBaseOfTransportSegmentV3" />
+        </s:complexContent>
+      </s:complexType>
+      <s:complexType name="TransportOrderBaseOfTransportSegmentV3">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="SelectedTransport" type="tns:ArrayOfTransportSegmentV3" />
+          <s:element minOccurs="0" maxOccurs="1" name="OptimalTransport" type="tns:ArrayOfTransportSegmentV3" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="ArrayOfTransportSegmentV3">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="TransportSegmentV3" nillable="true" type="tns:TransportSegmentV3" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="TransportSegmentV3">
+        <s:complexContent mixed="false">
+          <s:extension base="tns:TransportSegmentV2" />
+        </s:complexContent>
+      </s:complexType>
+      <s:element name="ManageReservation">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="1" maxOccurs="1" name="id_Reserve" type="s:int" />
+            <s:element minOccurs="0" maxOccurs="1" name="Action" type="s:string" />
+            <s:element minOccurs="0" maxOccurs="1" name="OtherData" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="ManageReservationResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="ManageReservationResult" type="tns:GenericApiResponseOfBoolean" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:complexType name="GenericApiResponseOfBoolean">
+        <s:sequence>
+          <s:element minOccurs="1" maxOccurs="1" name="Result" type="s:boolean" />
+          <s:element minOccurs="0" maxOccurs="1" name="AugmentationData" type="s:string" />
+          <s:element minOccurs="0" maxOccurs="1" name="Errors" type="tns:ArrayOfString" />
+        </s:sequence>
+      </s:complexType>
+      <s:element name="FinalizeDrafts">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="1" maxOccurs="1" name="id_ComplexReserve" type="s:int" />
+            <s:element minOccurs="0" maxOccurs="1" name="ReserveToKeepIds" type="tns:ArrayOfInt" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:complexType name="ArrayOfInt">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="int" type="s:int" />
+        </s:sequence>
+      </s:complexType>
+      <s:element name="FinalizeDraftsResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="FinalizeDraftsResult" type="tns:GenericApiResponseOfBoolean" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="CancelComplexReserve">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="1" maxOccurs="1" name="id_ComplexReserve" type="s:int" />
+            <s:element minOccurs="0" maxOccurs="1" name="AugmentationData" type="s:string" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="CancelComplexReserveResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="CancelComplexReserveResult" type="tns:GenericApiResponseOfBoolean" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetReservesStateChangeList">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="1" maxOccurs="1" name="dateStart" type="s:dateTime" />
+            <s:element minOccurs="1" maxOccurs="1" name="dateEnd" type="s:dateTime" />
+            <s:element minOccurs="1" maxOccurs="1" name="id_Reserve" nillable="true" type="s:int" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="GetReservesStateChangeListResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="GetReservesStateChangeListResult" type="tns:UniversalApiResponseOfListOfStableSimpleReserveStateChanges" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:complexType name="UniversalApiResponseOfListOfStableSimpleReserveStateChanges">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Trace" type="tns:TraceData" />
+          <s:element minOccurs="0" maxOccurs="1" name="Errors" type="tns:ArrayOfUniversalApiError" />
+          <s:element minOccurs="0" maxOccurs="1" name="ResponseDetails" type="tns:ArrayOfStableSimpleReserveStateChanges" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="TraceData">
+        <s:attribute name="ResponseDate" type="s:dateTime" use="required" />
+        <s:attribute name="SessionID" type="s:string" />
+        <s:attribute name="IP" type="s:string" />
+        <s:attribute name="WebSite" type="s:string" />
+      </s:complexType>
+      <s:complexType name="ArrayOfUniversalApiError">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="UniversalApiError" nillable="true" type="tns:UniversalApiError" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="UniversalApiError">
+        <s:attribute name="Type" type="s:string" />
+        <s:attribute name="Text" type="s:string" />
+      </s:complexType>
+      <s:complexType name="ArrayOfStableSimpleReserveStateChanges">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="unbounded" name="StableSimpleReserveStateChanges" nillable="true" type="tns:StableSimpleReserveStateChanges" />
+        </s:sequence>
+      </s:complexType>
+      <s:complexType name="StableSimpleReserveStateChanges">
+        <s:sequence>
+          <s:element minOccurs="1" maxOccurs="1" name="id_Change" nillable="true" type="s:int" />
+        </s:sequence>
+        <s:attribute name="id_Reserve" type="s:int" use="required" />
+        <s:attribute name="id_ReserveState" type="s:int" use="required" />
+        <s:attribute name="id_PreviousState" type="s:int" use="required" />
+        <s:attribute name="IsManual" type="s:boolean" use="required" />
+        <s:attribute name="DateChanged" type="s:dateTime" use="required" />
+        <s:attribute name="id_ReserveType" type="s:int" use="required" />
+        <s:attribute name="id_CurrentState" type="s:int" use="required" />
+        <s:attribute name="BookerEmail" type="s:string" />
+        <s:attribute name="id_ClientBooker" type="s:int" use="required" />
+        <s:attribute name="id_ClientGroup" type="s:int" use="required" />
+      </s:complexType>
+      <s:element name="ReworkComplexReserve">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="1" maxOccurs="1" name="id_ComplexReserve" type="s:int" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:element name="ReworkComplexReserveResponse">
+        <s:complexType>
+          <s:sequence>
+            <s:element minOccurs="0" maxOccurs="1" name="ReworkComplexReserveResult" type="tns:UniversalApiResponseOfBoolean" />
+          </s:sequence>
+        </s:complexType>
+      </s:element>
+      <s:complexType name="UniversalApiResponseOfBoolean">
+        <s:sequence>
+          <s:element minOccurs="0" maxOccurs="1" name="Trace" type="tns:TraceData" />
+          <s:element minOccurs="0" maxOccurs="1" name="Errors" type="tns:ArrayOfUniversalApiError" />
+          <s:element minOccurs="1" maxOccurs="1" name="ResponseDetails" type="s:boolean" />
+        </s:sequence>
+      </s:complexType>
+    </s:schema>
+  </wsdl:types>
+  <wsdl:message name="GetReservationDetailsSoapIn">
+    <wsdl:part name="parameters" element="tns:GetReservationDetails" />
+  </wsdl:message>
+  <wsdl:message name="GetReservationDetailsSoapOut">
+    <wsdl:part name="parameters" element="tns:GetReservationDetailsResponse" />
+  </wsdl:message>
+  <wsdl:message name="GetReservationDetailsAuthHeader">
+    <wsdl:part name="AuthHeader" element="tns:AuthHeader" />
+  </wsdl:message>
+  <wsdl:message name="GetReservationDetailsV2SoapIn">
+    <wsdl:part name="parameters" element="tns:GetReservationDetailsV2" />
+  </wsdl:message>
+  <wsdl:message name="GetReservationDetailsV2SoapOut">
+    <wsdl:part name="parameters" element="tns:GetReservationDetailsV2Response" />
+  </wsdl:message>
+  <wsdl:message name="GetReservationDetailsV2AuthHeader">
+    <wsdl:part name="AuthHeader" element="tns:AuthHeader" />
+  </wsdl:message>
+  <wsdl:message name="GetReservationDetailsV3SoapIn">
+    <wsdl:part name="parameters" element="tns:GetReservationDetailsV3" />
+  </wsdl:message>
+  <wsdl:message name="GetReservationDetailsV3SoapOut">
+    <wsdl:part name="parameters" element="tns:GetReservationDetailsV3Response" />
+  </wsdl:message>
+  <wsdl:message name="GetReservationDetailsV3AuthHeader">
+    <wsdl:part name="AuthHeader" element="tns:AuthHeader" />
+  </wsdl:message>
+  <wsdl:message name="ManageReservationSoapIn">
+    <wsdl:part name="parameters" element="tns:ManageReservation" />
+  </wsdl:message>
+  <wsdl:message name="ManageReservationSoapOut">
+    <wsdl:part name="parameters" element="tns:ManageReservationResponse" />
+  </wsdl:message>
+  <wsdl:message name="ManageReservationAuthHeader">
+    <wsdl:part name="AuthHeader" element="tns:AuthHeader" />
+  </wsdl:message>
+  <wsdl:message name="FinalizeDraftsSoapIn">
+    <wsdl:part name="parameters" element="tns:FinalizeDrafts" />
+  </wsdl:message>
+  <wsdl:message name="FinalizeDraftsSoapOut">
+    <wsdl:part name="parameters" element="tns:FinalizeDraftsResponse" />
+  </wsdl:message>
+  <wsdl:message name="FinalizeDraftsAuthHeader">
+    <wsdl:part name="AuthHeader" element="tns:AuthHeader" />
+  </wsdl:message>
+  <wsdl:message name="CancelComplexReserveSoapIn">
+    <wsdl:part name="parameters" element="tns:CancelComplexReserve" />
+  </wsdl:message>
+  <wsdl:message name="CancelComplexReserveSoapOut">
+    <wsdl:part name="parameters" element="tns:CancelComplexReserveResponse" />
+  </wsdl:message>
+  <wsdl:message name="CancelComplexReserveAuthHeader">
+    <wsdl:part name="AuthHeader" element="tns:AuthHeader" />
+  </wsdl:message>
+  <wsdl:message name="GetReservesStateChangeListSoapIn">
+    <wsdl:part name="parameters" element="tns:GetReservesStateChangeList" />
+  </wsdl:message>
+  <wsdl:message name="GetReservesStateChangeListSoapOut">
+    <wsdl:part name="parameters" element="tns:GetReservesStateChangeListResponse" />
+  </wsdl:message>
+  <wsdl:message name="GetReservesStateChangeListAuthHeader">
+    <wsdl:part name="AuthHeader" element="tns:AuthHeader" />
+  </wsdl:message>
+  <wsdl:message name="ReworkComplexReserveSoapIn">
+    <wsdl:part name="parameters" element="tns:ReworkComplexReserve" />
+  </wsdl:message>
+  <wsdl:message name="ReworkComplexReserveSoapOut">
+    <wsdl:part name="parameters" element="tns:ReworkComplexReserveResponse" />
+  </wsdl:message>
+  <wsdl:message name="ReworkComplexReserveAuthHeader">
+    <wsdl:part name="AuthHeader" element="tns:AuthHeader" />
+  </wsdl:message>
+  <wsdl:portType name="EndCustomerAPISoap">
+    <wsdl:operation name="GetReservationDetails">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Метод возвращает формализованную структуру объекта заказа, упакованную в контейнер командировки, в зависимости от переданных параметров: id_Reserve - уникальный номер заказа, id_ComplexReserve -номер командировки, ClientToken - хэш клиента</wsdl:documentation>
+      <wsdl:input message="tns:GetReservationDetailsSoapIn" />
+      <wsdl:output message="tns:GetReservationDetailsSoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetReservationDetailsV2">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Метод возвращает формализованную структуру объекта заказа, упакованную в контейнер командировки, в зависимости от переданных параметров: id_Reserve - уникальный номер заказа, id_ComplexReserve -номер командировки, ClientToken - хэш клиента, версия 2</wsdl:documentation>
+      <wsdl:input message="tns:GetReservationDetailsV2SoapIn" />
+      <wsdl:output message="tns:GetReservationDetailsV2SoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetReservationDetailsV3">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Метод возвращает формализованную структуру объекта заказа, упакованную в контейнер командировки, в зависимости от переданных параметров: id_Reserve - уникальный номер заказа, id_ComplexReserve -номер командировки, ClientToken - хэш клиента, версия 3</wsdl:documentation>
+      <wsdl:input message="tns:GetReservationDetailsV3SoapIn" />
+      <wsdl:output message="tns:GetReservationDetailsV3SoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="ManageReservation">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Управление состоянием заказа. id_Reserve - уникальный номер заказа, ClientToken - хэш клиента, Actions - cancel, transfer, issue, OtherData - необходимые параметры для соответстующей операции</wsdl:documentation>
+      <wsdl:input message="tns:ManageReservationSoapIn" />
+      <wsdl:output message="tns:ManageReservationSoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="FinalizeDrafts">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Финализирует черновик - заказы из списка ReserveToKeepIds получают статус готов к оформлению, остальные удаляются. id_ComplexReserve - уникальный номер командировки, ReserveToKeepIds - сохраняемые заказы,  ClientToken - хэш клиента</wsdl:documentation>
+      <wsdl:input message="tns:FinalizeDraftsSoapIn" />
+      <wsdl:output message="tns:FinalizeDraftsSoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="CancelComplexReserve">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Отмена командировки целиком. id_ComplexReserve - уникальный номер командировки, ClientToken - хэш клиента</wsdl:documentation>
+      <wsdl:input message="tns:CancelComplexReserveSoapIn" />
+      <wsdl:output message="tns:CancelComplexReserveSoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="GetReservesStateChangeList">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Возвращает список изменений статусов заказов по параметрам, версия для клиента</wsdl:documentation>
+      <wsdl:input message="tns:GetReservesStateChangeListSoapIn" />
+      <wsdl:output message="tns:GetReservesStateChangeListSoapOut" />
+    </wsdl:operation>
+    <wsdl:operation name="ReworkComplexReserve">
+      <wsdl:documentation xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/">Метод перевода командировки в черновик. id_ComplexReserve - уникальный номер командировки</wsdl:documentation>
+      <wsdl:input message="tns:ReworkComplexReserveSoapIn" />
+      <wsdl:output message="tns:ReworkComplexReserveSoapOut" />
+    </wsdl:operation>
+  </wsdl:portType>
+  <wsdl:binding name="EndCustomerAPISoap" type="tns:EndCustomerAPISoap">
+    <soap:binding transport="http://schemas.xmlsoap.org/soap/http" />
+    <wsdl:operation name="GetReservationDetails">
+      <soap:operation soapAction="http://www.corteos.ru/GetReservationDetails" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+        <soap:header message="tns:GetReservationDetailsAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetReservationDetailsV2">
+      <soap:operation soapAction="http://www.corteos.ru/GetReservationDetailsV2" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+        <soap:header message="tns:GetReservationDetailsV2AuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetReservationDetailsV3">
+      <soap:operation soapAction="http://www.corteos.ru/GetReservationDetailsV3" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+        <soap:header message="tns:GetReservationDetailsV3AuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="ManageReservation">
+      <soap:operation soapAction="http://www.corteos.ru/ManageReservation" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+        <soap:header message="tns:ManageReservationAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="FinalizeDrafts">
+      <soap:operation soapAction="http://www.corteos.ru/FinalizeDrafts" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+        <soap:header message="tns:FinalizeDraftsAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="CancelComplexReserve">
+      <soap:operation soapAction="http://www.corteos.ru/CancelComplexReserve" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+        <soap:header message="tns:CancelComplexReserveAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetReservesStateChangeList">
+      <soap:operation soapAction="http://www.corteos.ru/GetReservesStateChangeList" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+        <soap:header message="tns:GetReservesStateChangeListAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="ReworkComplexReserve">
+      <soap:operation soapAction="http://www.corteos.ru/ReworkComplexReserve" style="document" />
+      <wsdl:input>
+        <soap:body use="literal" />
+        <soap:header message="tns:ReworkComplexReserveAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:binding name="EndCustomerAPISoap12" type="tns:EndCustomerAPISoap">
+    <soap12:binding transport="http://schemas.xmlsoap.org/soap/http" />
+    <wsdl:operation name="GetReservationDetails">
+      <soap12:operation soapAction="http://www.corteos.ru/GetReservationDetails" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+        <soap12:header message="tns:GetReservationDetailsAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetReservationDetailsV2">
+      <soap12:operation soapAction="http://www.corteos.ru/GetReservationDetailsV2" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+        <soap12:header message="tns:GetReservationDetailsV2AuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetReservationDetailsV3">
+      <soap12:operation soapAction="http://www.corteos.ru/GetReservationDetailsV3" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+        <soap12:header message="tns:GetReservationDetailsV3AuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="ManageReservation">
+      <soap12:operation soapAction="http://www.corteos.ru/ManageReservation" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+        <soap12:header message="tns:ManageReservationAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="FinalizeDrafts">
+      <soap12:operation soapAction="http://www.corteos.ru/FinalizeDrafts" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+        <soap12:header message="tns:FinalizeDraftsAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="CancelComplexReserve">
+      <soap12:operation soapAction="http://www.corteos.ru/CancelComplexReserve" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+        <soap12:header message="tns:CancelComplexReserveAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="GetReservesStateChangeList">
+      <soap12:operation soapAction="http://www.corteos.ru/GetReservesStateChangeList" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+        <soap12:header message="tns:GetReservesStateChangeListAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="ReworkComplexReserve">
+      <soap12:operation soapAction="http://www.corteos.ru/ReworkComplexReserve" style="document" />
+      <wsdl:input>
+        <soap12:body use="literal" />
+        <soap12:header message="tns:ReworkComplexReserveAuthHeader" part="AuthHeader" use="literal" />
+      </wsdl:input>
+      <wsdl:output>
+        <soap12:body use="literal" />
+      </wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="EndCustomerAPI">
+    <wsdl:port name="EndCustomerAPISoap" binding="tns:EndCustomerAPISoap">
+      <soap:address location="https://stage1.corteos.ru/XmlGate/EndCustomer/EndCustomerAPI.asmx" />
+    </wsdl:port>
+    <wsdl:port name="EndCustomerAPISoap12" binding="tns:EndCustomerAPISoap12">
+      <soap12:address location="https://stage1.corteos.ru/XmlGate/EndCustomer/EndCustomerAPI.asmx" />
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>

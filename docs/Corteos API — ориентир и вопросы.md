@@ -5,6 +5,63 @@
 машинной выгрузке длинные страницы обрезаются, поэтому читать надо дочерние страницы
 по одной, а не разделы целиком.
 
+## ✅ 30.07 (вечер): ФОРМАТЫ ДАННЫХ СНЯТЫ С ЖИВОЙ ДЕМО-СРЕДЫ — гадать больше не нужно
+
+Демо-среда Corteos **отвечает с нашего сервера** и отдаёт своё машинное описание (WSDL) —
+это официальный контракт, точнее пересказа вики. Скачан и лежит в проекте:
+`docs/corteos_wsdl/` (`auth.wsdl`, `sso.wsdl`, `endcustomer.wsdl`).
+Проверка связи, ничего не создающая: `backend\check_corteos.py`.
+
+Тем самым снята причина, по которой работа делилась надвое («форматы партнёра неизвестны»):
+**клиент теперь есть по чему писать.** Не хватает ровно одного — **учётки к демо-среде**.
+
+Точные сигнатуры (проверено 30.07):
+
+| Метод | Вход | Выход |
+|---|---|---|
+| `Login` (Authorization.asmx) | `Email`, `Password`, `validityDate` | `TokenValue` (GUID), `DateValid` |
+| `GetReservationDetailsV3` | `id_Reserve`, `id_ComplexReserve`, `AugmentationData` | `Result` + `Errors` |
+| `GetReservesStateChangeList` | `dateStart`, `dateEnd`, `id_Reserve` (может быть пуст) | список изменений состояний |
+| `ManageReservation` | `id_Reserve`, `Action`, `OtherData` | да/нет |
+| `FinalizeDrafts` | `id_ComplexReserve`, `ReserveToKeepIds` | да/нет |
+| `CancelComplexReserve` | `id_ComplexReserve`, `AugmentationData` | да/нет |
+| `Set` (SSO DataService) | вся поездка целиком (см. ниже) | `CorteosId` — ключ созданного перехода |
+| `Get` (SSO DataService) | `corteosId` **или** `outerId` | то же самое обратно |
+
+Токен передаётся не параметром, а **заголовком** `AuthHeader` (у заказов — поле `Token`,
+у SSO — пара `Login`/`Password`).
+
+**🔑 PDF-билеты по API ОТДАЮТСЯ — последний открытый вопрос закрыт.** В ответе заказа есть
+`Files` (список `FileContainer`): `FileBase64` — сам файл, `FileExtension`, `Caption`,
+`TickNum` (номер билета), `Date`, `IsTravellerDocument`. Отдельного метода искать не надо,
+файлы приходят вместе с данными заказа.
+
+**Что приходит в ответе заказа** (ровно те поля, из которых собирается наш `BookingData`):
+
+- контейнер командировки: `OuterId` (наш № заявки — связка), `id_ComplexReserve`, `State`,
+  `Files`, `Reserves` — список заказов;
+- заказ: `DateStart`, `DateEnd`, `Price`, `Currency`, `ProviderLocator`, `Timelimit`,
+  `id_ReserveState`, `Comment`, `Files`, `TravelPolicy`, `Passengers`, `Transport`, `Hotel`;
+- перелёт/поезд (`SelectedTransport`, есть и `OptimalTransport` — «как было бы дешевле»):
+  `VendorCode`, `Number`, `OriginName`/`DestinationName`, `OriginCountryName`/`DestinationCountryName`,
+  `DepartureDate`/`DepartureTime`, `ArrivalDate`/`ArrivalTime`, `DeparturePoint`/`ArrivalPoint`
+  (вокзал/терминал), `TransportCategoryName` (класс — для нашей проверки лимитов!),
+  `SegmentPrice`, `SegmentServiceFee`;
+- отель: `HotelCountry`, `HotelCity`, `HotelName`, `HotelAddress`, `RoomName`, `Stars`,
+  `CancelationPolicies`;
+- пассажир: `LastName`, `FirstName`, `SurName`, `Document`, `DocumentType`;
+- их собственная проверка тревел-политики: `TravelPolicy.HasViolations` + список
+  `Violations{Policy, ViolationText}` — можно показывать рядом с нашей.
+
+**Предзаполнение перехода (SSO `Set`)** — что мы им отдаём: `OuterId`, `SignOutUrl`,
+`CurrentRoute{Origin, Destination, DepartureDate, ReturnDate}` либо `CustomRoute` (список
+отрезков с `ServiceType` — билет/отель), `Persons` (ФИО рус./лат., пол, дата рождения,
+документы, контакты, `PersonalCodes`), `BudgetCodes`, `AccountDetails`, `CustomOptions`.
+→ Требование владельца «сотрудник вводит данные один раз» этим и закрывается: всё, что он
+ввёл у нас, уходит в переход. В ответ приходит `CorteosId`.
+⚠️ **Как из `CorteosId` собрать ссылку перехода — в WSDL не описано** (это уже не контракт,
+а адрес страницы). Единственный вопрос по SSO, который остаётся к Демлинку.
+
 ## 🔑 ГЛАВНОЕ (подтверждено вики 2026-07-30): два блокера сняты
 
 **1. Бронь МОЖНО придержать до согласования и отменить — платный МОД «Авторизация
@@ -26,8 +83,9 @@
 
 **Универсальный метод данных:** `GetReservationDetails(id_Reserve, id_ComplexReserve, ClientToken)`
 — даты, цена, валюта, пассажиры, коды (адреса подачи, транспорт). Ноль = пусто; если
-`id_Reserve != 0`, то `id_ComplexReserve` игнорируется. **PDF-билетов на этой странице НЕТ** —
-единственный по-настоящему открытый вопрос.
+`id_Reserve != 0`, то `id_ComplexReserve` игнорируется. ~~PDF-билетов на этой странице НЕТ~~
+— **вопрос закрыт 30.07: файлы приходят в поле `Files`** (см. блок вверху), вики просто
+не показывала эту часть анонимному читателю.
 
 **Адрес всех клиентских методов:** `https://<домен-Демлинка>/XmlGate/EndCustomer/EndCustomerAPI.asmx?WSDL`
 (SOAP). ⚠️ На КАЖДОЙ странице приписка: «В системе реализован аналогичный REST-метод, при
@@ -113,14 +171,19 @@
 1. 🔴 Авторизация (токен) · 2. 🔴 GetReservationDetailsV3 · 3. 🔴 Callback ·
 4. 🟠 Авторизация командировок · 5. 🟠 SSO/DataService · 6. 🟡 справочники/Meta-codes, Organizations/Persons.
 
-## Чек-лист: запросить у Corteos (переговоры)
-- [ ] Письменно: ЧТО именно бесплатно (API+SSO? без ежемесячных? без платных МОДов, включая «Авторизацию командировок»? тест-среда? консультации?).
-- [ ] Доступ к ТЕСТ-среде + учётка + как получать JWT (эндпоинт, срок жизни токена, лимиты).
-- [ ] Postman-коллекция или PDF страниц: Authorization, GetReservationDetailsV3, Callback, SSO DataService (вики обрезается).
-- [ ] Callback: push или «сигнал+забор»? формат сигнала (есть ли OuterId), повторы при недоставке, как регистрируется наш URL.
-- [ ] Требования к нам: внешний IP (белый список), HTTPS для callback-URL.
-- [ ] Сроки подключения и контакт технаря.
+## Чек-лист: запросить у Демлинка (сокращён 30.07 — форматы сняты с WSDL)
 
-## Чек-лист: запросить у IT
-- [ ] Внешний статический IP нашего сервера (для белого списка Corteos).
-- [ ] Проброс/публикация callback-URL (HTTPS) до нашего сервера.
+- [ ] 🔴 **Учётка к демо-среде** (Email/Password для `Login` и пара `Login`/`Password` для SSO).
+      Это единственное, что сейчас держит работу: адреса открыты, контракт на руках.
+- [ ] 🔴 **Адрес страницы перехода**: что делать с `CorteosId`, который вернул SSO `Set`,
+      чтобы сотрудник попал к ним залогиненным (в WSDL этого нет).
+- [ ] 🟠 REST-аналоги этих же методов (вики их рекомендует вместо SOAP) — адреса и схема JWT.
+      Если их нет или они не готовы — SOAP работает, писать можно по нему.
+- [ ] 🟠 Письменно: что именно бесплатно (API + SSO, без ежемесячных и платных модулей).
+- [ ] 🟡 Подтвердить: черновик держится до нашего согласования, `ManageReservation(issue)`
+      выписывает, `cancel` отменяет — по документации так, нужен ответ «да» от них.
+- [ ] 🟡 Домен, с которого Демлинк шлёт письма (для авточтения почты), и адрес личного кабинета.
+
+~~Чек-лист: запросить у IT~~ — **снят 30.07**: внешний IP и HTTPS нужны только для приёма
+callback, а изменения можно опрашивать самим (`GetReservesStateChangeList`). От IT по этой
+части не нужно ничего.
