@@ -131,30 +131,33 @@ def poll_and_apply(db: Session) -> dict:
         return summary
 
     changes = corteos.list_changed_reserves()
-    trips: list[str] = []       # номера командировок, которые надо забрать целиком
-    single: list = []           # заказы без номера командировки — применяем как есть
+    trips: dict[str, list[str]] = {}   # номер командировки → ключи изменений, которые его дали
+    ready: list = []                   # что уже на руках и готово к применению
     for key, id_reserve in changes:
         if key in _seen_changes:
             continue
         parsed = corteos.fetch_reservation(id_reserve=id_reserve)
         if not parsed:
             continue            # сбой партнёра: ключ не отмечаем — спросим в следующий проход
-        _seen_changes.add(key)
         # ponytail: возможно, ответ по одному заказу УЖЕ содержит всю поездку — тогда
         # второй запрос ниже лишний. Проверить в первый день с живым доступом: пришло ли
         # в Reserves больше одного заказа; если да — брать parsed напрямую.
         if parsed.trip_number and parsed.trip_number.isdigit():
-            if parsed.trip_number not in trips:
-                trips.append(parsed.trip_number)
+            trips.setdefault(parsed.trip_number, []).append(key)
         else:
-            single.append(parsed)
+            ready.append(parsed)
+            _seen_changes.add(key)   # данные на руках
 
-    for trip in trips:
+    for trip, keys in trips.items():
         whole = corteos.fetch_reservation(id_complex=int(trip))
-        if whole:
-            single.append(whole)
+        if not whole:
+            # запрос поездки сорвался — ключи НЕ отмечаем, иначе следующие проходы
+            # пропустили бы эти изменения и бронь не приехала бы уже никогда
+            continue
+        ready.append(whole)
+        _seen_changes.update(keys)
 
-    for parsed in single:
+    for parsed in ready:
         summary["checked"] += 1
         try:
             result = apply_reservation(db, parsed)

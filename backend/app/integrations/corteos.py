@@ -323,11 +323,13 @@ def fetch_reservation(id_reserve: int = 0, id_complex: int = 0) -> ParsedReserva
     except ET.ParseError as exc:
         log.warning("Ответ партнёра не разобран: %s", exc)
         return None
-    if not parsed.reserves and not parsed.outer_id and not parsed.trip_number:
-        # У ответа есть поле Errors, а данных заказа может не быть вовсе — это сбой на их
-        # стороне, а не бронь. Раньше такой разбор уезжал дальше «бронью без номеров»
-        # и каждый цикл опроса слал письмо администраторам.
-        log.warning("Пустой ответ партнёра на GetReservationDetailsV3 (заказ %s, поездка %s)%s",
+    if not parsed.reserves:
+        # Ни одного заказа: либо сбой на их стороне (у ответа есть поле Errors, а данных
+        # может не быть вовсе), либо бронь отменили. И в том, и в другом случае применять
+        # нечего — иначе факт собрался бы из пустых значений, обнулил пояснение сотрудника
+        # и при превышении по плановым данным заново разослал письма; а «бронь без номеров»
+        # ещё и слала письмо администраторам каждый цикл опроса.
+        log.warning("В ответе партнёра нет ни одного заказа (заказ %s, поездка %s)%s",
                     id_reserve, id_complex,
                     ": " + "; ".join(parsed.errors) if parsed.errors else "")
         return None

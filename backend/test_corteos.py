@@ -150,6 +150,32 @@ XML_DUP_FILES = """<Root><Result>
     </FileContainer>
   </Files>
 </Result></Root>"""
+# Дефект 6: номера билета (TickNum) нет ни у одного вложения — тогда паспорт отсекает
+# ТОЛЬКО признак «документ путешественника». Без этого случая проверка «паспорт не попал
+# в папку заявки» проходила бы и на коде без такого фильтра.
+XML_NO_TICKNUM = """<Root><Result>
+  <OuterId>6</OuterId>
+  <Files>
+    <FileContainer>
+      <Caption>Билет Москва - Казань</Caption>
+      <FileExtension>pdf</FileExtension>
+      <FileBase64>JVBERi0xLjQK</FileBase64>
+      <IsTravellerDocument>false</IsTravellerDocument>
+      <id_File>7001</id_File>
+    </FileContainer>
+    <FileContainer>
+      <Caption>Паспорт РФ Иванов</Caption>
+      <FileExtension>pdf</FileExtension>
+      <FileBase64>JVBERi0xLjQK</FileBase64>
+      <IsTravellerDocument>true</IsTravellerDocument>
+      <id_File>7002</id_File>
+    </FileContainer>
+  </Files>
+</Result></Root>"""
+names6 = [name for name, _ in parse_reservation(XML_NO_TICKNUM).pdfs]
+check("паспорт отсеян признаком документа путешественника (номера билета нет ни у кого)",
+      names6 == ["Билет Москва - Казань.pdf"], f"получено {names6}")
+
 r5 = parse_reservation(XML_DUP_FILES)
 names5 = [name for name, _ in r5.pdfs]
 check("одинаковые подписи — разные имена файлов", len(set(names5)) == len(names5),
@@ -551,6 +577,28 @@ check("ответ с ошибкой не превращается в бронь"
 after_err = db.scalar(select(Notification).order_by(Notification.id.desc()))
 check("на сбой партнёра письмо администраторам не уходит",
       (before_err is None and after_err is None) or after_err.id == before_err.id)
+
+# Бронь отменили: номер поездки в ответе есть, а заказов не осталось. Применять нечего —
+# иначе факт собрался бы из пустых значений, обнулил пояснение сотрудника и при
+# превышении по плановым данным заново разослал письма.
+EMPTY_TRIP = """<?xml version="1.0" encoding="utf-8"?>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <GetReservationDetailsV3Response xmlns="http://www.corteos.ru/">
+      <GetReservationDetailsV3Result>
+        <Result Name="Командировка" id_ComplexReserve="7781234" State="cancelled">
+          <OuterId>42</OuterId>
+          <Reserves />
+        </Result>
+      </GetReservationDetailsV3Result>
+    </GetReservationDetailsV3Response>
+  </soap:Body>
+</soap:Envelope>"""
+corteos._token = ("TOKEN", datetime.now() + timedelta(hours=1))
+corteos._call = lambda *a, **k: EMPTY_TRIP
+got_empty = corteos.fetch_reservation(id_complex=7781234)
+check("поездка без единого заказа не считается бронью", got_empty is None,
+      f"получено {got_empty!r}")
 corteos._call = _orig_call
 corteos._token = None
 
@@ -595,6 +643,30 @@ try:
         num = "111" if id_reserve == 1 or id_complex == 111 else "222"
         return ParsedReservation(outer_id="42", trip_number=num,
                                  fact=BookingFact(trip_number=num), reserves=1)
+
+    # Запрос поездки целиком сорвался (сеть моргнула, партнёр ответил ошибкой): изменение
+    # НЕ должно считаться обработанным, иначе бронь не приедет уже никогда.
+    broken = {"on": True}
+
+    def _fetch_flaky(id_reserve=0, id_complex=0):
+        fetched.append((id_reserve, id_complex))
+        if id_complex and broken["on"]:
+            return None
+        return ParsedReservation(outer_id="42", trip_number="7781234",
+                                 fact=BookingFact(trip_number="7781234"), reserves=2)
+
+    bs.apply_reservation = lambda _db, parsed: (applied.append(parsed) or
+                                                {"matched": True, "request_id": 42, "applied": True})
+    corteos.fetch_reservation = _fetch_flaky
+    corteos.list_changed_reserves = lambda *a, **k: [("900001", 5550001)]
+    bs._seen_changes.clear(); fetched.clear(); applied.clear()
+    bs.poll_and_apply(db)
+    check("сорвавшийся запрос поездки: применять нечего", len(applied) == 0, f"применений {len(applied)}")
+    broken["on"] = False
+    fetched.clear()
+    bs.poll_and_apply(db)
+    check("после сбоя бронь приезжает в следующем проходе, а не теряется навсегда",
+          len(applied) == 1, f"применений {len(applied)}, запросов {fetched}")
 
     bs.apply_reservation = _boom
     corteos.fetch_reservation = _fetch_two
