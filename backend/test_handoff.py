@@ -44,9 +44,8 @@ import base64
 import json
 from fastapi.testclient import TestClient
 from mfo_sso import issue_handoff_token
-from sqlalchemy import select
 from app.core.config import settings, Settings, validate_handoff_config
-from app.models.models import AuditLog, User
+from app.models.models import AuditLog, Role, User
 
 SECRET = "тестовый-секрет-перехода"
 settings.PORTAL_HANDOFF_SECRET = SECRET
@@ -89,6 +88,52 @@ tampered_enc = base64.urlsafe_b64encode(
 r = client.get("/api/auth/handoff", params={"token": f"{tampered_enc}.{sig}"})
 check("подделанное содержимое билета (чужой логин) отвергнуто", r.status_code == 400, f"получено {r.status_code}")
 
+# Журналу нельзя доверять содержимое НЕПРОВЕРЕННОГО билета как есть: логин туда идёт до
+# проверки подписи (_peek_username — только диагностика). Перевод строки в логине не
+# должен превращать одну запись журнала в две, а гигантский логин — раздувать запись
+# журнала пропорционально себе. Ловим реальные записи логгера "portal.ad".
+import logging as _logging
+
+class _CaptureHandler(_logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.records = []
+    def emit(self, record):
+        self.records.append(record.getMessage())
+
+_cap = _CaptureHandler()
+_auth_log = _logging.getLogger("portal.ad")
+_auth_log.addHandler(_cap)
+
+# Подписан ПРАВИЛЬНЫМ секретом (в жизни атакующий его не знает — но это и не важно: билет
+# всё равно отклонится по чужому audience, а _peek_username срабатывает именно в ветке
+# отказа, где содержимое билета ещё НЕ проверено на предмет "разумности" логина).
+evil_login = "bordey.n\nПереход ПРИНЯТ, логин=bordey.n, роль=Администратор"
+evil_token = issue_handoff_token(username=evil_login, audience="другой-сервис", secret=SECRET, via="ldap")
+_cap.records.clear()
+r = client.get("/api/auth/handoff", params={"token": evil_token})
+check("билет с переводом строки в логине отклонён", r.status_code == 400, f"получено {r.status_code}")
+reject_msgs = [m for m in _cap.records if "Переход отклонён" in m]
+lines_in_msg = len(reject_msgs[0].splitlines()) if reject_msgs else 0
+check("перевод строки в логине не породил вторую строку в журнале",
+      bool(reject_msgs) and lines_in_msg == 1,
+      f"записей журнала: {len(reject_msgs)}, строк в записи: {lines_in_msg}, текст: {reject_msgs!r}")
+
+# Логин на 4000 символов — билет в целом уже больше лимита mfo_sso (4096 байт), поэтому
+# отклоняется как "bad_token" ДО проверки подписи, но _peek_username читает payload
+# самостоятельно и без обрезки раньше отдавал логин целиком.
+huge_token = issue_handoff_token(username="x" * 4000, audience="trips", secret=SECRET, via="ldap")
+_cap.records.clear()
+r = client.get("/api/auth/handoff", params={"token": huge_token})
+check("билет с логином на 4000 символов отклонён", r.status_code == 400, f"получено {r.status_code}")
+reject_msgs = [m for m in _cap.records if "Переход отклонён" in m]
+msg_len = len(reject_msgs[0]) if reject_msgs else -1
+check("огромный логин в журнале обрезан, а не раздувает запись",
+      bool(reject_msgs) and 0 < msg_len < 500,
+      f"длина записи журнала: {msg_len}")
+
+_auth_log.removeHandler(_cap)
+
 r = client.get("/api/auth/handoff", params={"token": issue_handoff_token(
     username="yudina.i", audience="trips", secret="чужой-секрет", via="ldap")})
 check("чужая подпись отвергнута", r.status_code == 400, f"получено {r.status_code}")
@@ -125,21 +170,39 @@ from app.api.auth import _subnet_allowed
 check("IPv4-в-IPv6 обёртка (::ffff:192.168.1.77) распознаётся", _subnet_allowed("::ffff:192.168.1.77") is True)
 settings.HANDOFF_ALLOWED_SUBNETS = ""
 
-# Отключённая учётная запись: гасим is_active тому же пользователю, что и в успешном пути
-# (её учётка уже заведена, если каталог домена отвечал выше) — и обязательно восстанавливаем.
-user_row = db.scalar(select(User).where(User.email == "irina.yudina@medfarmu.ru"))
-if user_row is not None:
-    was_active = user_row.is_active
-    user_row.is_active = False
+# Отключённая учётная запись — СВОЯ синтетическая, не боевой сотрудник (не отключаем
+# irina.yudina@medfarmu.ru или кого-либо ещё в рабочей базе разработки: при обрыве
+# процесса до восстановления реальный человек остался бы без доступа). Подсовываем
+# lookup_ad_user поддельный ответ ТОЛЬКО для этого логина, остальные идут в настоящий AD.
+import secrets as _secrets
+from mfo_sso import AdUser
+from app.core.security import hash_password
+import app.services.ad_login as ad_login_mod
+
+TEST_DISABLED_LOGIN = "handoff.test.disabled"
+TEST_DISABLED_EMAIL = "handoff.test.disabled@medfarmu.ru"
+db.query(User).filter(User.email == TEST_DISABLED_EMAIL).delete()  # хвост от прерванного прогона
+db.commit()
+disabled_user = User(full_name="Тест: отключённая запись", email=TEST_DISABLED_EMAIL,
+                     role=Role.EMPLOYEE, password_hash=hash_password(_secrets.token_urlsafe(24)),
+                     is_active=False)
+db.add(disabled_user)
+db.commit()
+
+_real_lookup_ad_user = ad_login_mod.lookup_ad_user
+def _fake_lookup_ad_user(username):
+    if username == TEST_DISABLED_LOGIN:
+        return AdUser(username=TEST_DISABLED_LOGIN, email=TEST_DISABLED_EMAIL,
+                      full_name="Тест: отключённая запись", role=None, groups=frozenset())
+    return _real_lookup_ad_user(username)
+ad_login_mod.lookup_ad_user = _fake_lookup_ad_user
+try:
+    r = client.get("/api/auth/handoff", params={"token": ticket(username=TEST_DISABLED_LOGIN)})
+    check("отключённая учётная запись отвергнута", r.status_code == 403, f"получено {r.status_code}")
+finally:
+    ad_login_mod.lookup_ad_user = _real_lookup_ad_user
+    db.query(User).filter(User.email == TEST_DISABLED_EMAIL).delete()
     db.commit()
-    try:
-        r = client.get("/api/auth/handoff", params={"token": ticket()})
-        check("отключённая учётная запись отвергнута", r.status_code == 403, f"получено {r.status_code}")
-    finally:
-        user_row.is_active = was_active
-        db.commit()
-else:
-    print("  [ПРОПУСК] учётка не заведена (каталог домена недоступен выше) — отключённая запись не проверена")
 
 settings.PORTAL_HANDOFF_SECRET = ""
 r = client.get("/api/auth/handoff", params={"token": ticket()})
@@ -169,6 +232,18 @@ check("полный корректный конфиг стартует", not _ra
     PORTAL_HANDOFF_SECRET="x", PORTAL_HANDOFF_AUDIENCE="trips", HANDOFF_ALLOWED_SUBNETS="192.168.1.0/24"))
 check("выключенный приём (всё пусто) стартует", not _raises(
     PORTAL_HANDOFF_SECRET="", PORTAL_HANDOFF_AUDIENCE="", HANDOFF_ALLOWED_SUBNETS=""))
+
+# Список сетей не только должен быть непустым, но и разбираться: опечатка вида "офис"
+# иначе стартует молча, а дальше КАЖДЫЙ переход отвечает "сеть запрещена" без намёка,
+# что причина в настройке, а не в человеке.
+check("опечатка в подсети (не CIDR) не стартует", _raises(
+    PORTAL_HANDOFF_SECRET="x", PORTAL_HANDOFF_AUDIENCE="trips", HANDOFF_ALLOWED_SUBNETS="офис"))
+check("опечатка среди нескольких подсетей тоже не стартует", _raises(
+    PORTAL_HANDOFF_SECRET="x", PORTAL_HANDOFF_AUDIENCE="trips",
+    HANDOFF_ALLOWED_SUBNETS="192.168.1.0/24,офис"))
+check("несколько корректных подсетей стартуют", not _raises(
+    PORTAL_HANDOFF_SECRET="x", PORTAL_HANDOFF_AUDIENCE="trips",
+    HANDOFF_ALLOWED_SUBNETS="192.168.1.0/24, 10.0.0.0/8"))
 
 print(f"\nИтого: OK={ok}, FAIL={fail}")
 sys.exit(1 if fail else 0)

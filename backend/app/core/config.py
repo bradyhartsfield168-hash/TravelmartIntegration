@@ -1,4 +1,5 @@
 """Настройки приложения. Значения берутся из файла .env (секреты — только там)."""
+import ipaddress
 import secrets
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -156,11 +157,30 @@ def validate_handoff_config(s: "Settings") -> None:
         )
     if s.PORTAL_HANDOFF_AUDIENCE and not s.PORTAL_HANDOFF_SECRET:
         problems.append("PORTAL_HANDOFF_AUDIENCE задан, но PORTAL_HANDOFF_SECRET пуст")
-    if s.PORTAL_HANDOFF_SECRET and s.PORTAL_HANDOFF_AUDIENCE and not s.HANDOFF_ALLOWED_SUBNETS:
-        problems.append(
-            "приём перехода включён (задан PORTAL_HANDOFF_SECRET), но HANDOFF_ALLOWED_SUBNETS "
-            "пуст — билет прошёл бы из любой сети. Впишите подсеть офиса, например 192.168.1.0/24"
-        )
+    if s.PORTAL_HANDOFF_SECRET and s.PORTAL_HANDOFF_AUDIENCE:
+        if not s.HANDOFF_ALLOWED_SUBNETS:
+            problems.append(
+                "приём перехода включён (задан PORTAL_HANDOFF_SECRET), но HANDOFF_ALLOWED_SUBNETS "
+                "пуст — билет прошёл бы из любой сети. Впишите подсеть офиса, например 192.168.1.0/24"
+            )
+        else:
+            # Не только «непусто», но и разбирается: опечатка вида HANDOFF_ALLOWED_SUBNETS=офис
+            # иначе стартует молча, а дальше КАЖДЫЙ переход отвечает «сеть запрещена» без
+            # намёка на то, что причина — в настройке, а не в человеке.
+            bad = []
+            for item in s.HANDOFF_ALLOWED_SUBNETS.split(","):
+                item = item.strip()
+                if not item:
+                    continue
+                try:
+                    ipaddress.ip_network(item, strict=False)
+                except ValueError:
+                    bad.append(item)
+            if bad:
+                problems.append(
+                    "HANDOFF_ALLOWED_SUBNETS содержит нераспознанные подсети: "
+                    + ", ".join(repr(b) for b in bad) + " (нужен вид 192.168.1.0/24)"
+                )
     if problems:
         raise RuntimeError("Настройки бесшовного перехода (PORTAL_HANDOFF_*) некорректны: "
                            + "; ".join(problems))
