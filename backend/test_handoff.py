@@ -245,5 +245,13 @@ check("несколько корректных подсетей стартуют
     PORTAL_HANDOFF_SECRET="x", PORTAL_HANDOFF_AUDIENCE="trips",
     HANDOFF_ALLOWED_SUBNETS="192.168.1.0/24, 10.0.0.0/8"))
 
+# Сырая строка НЕПУСТАЯ, а разобранный список сетей — пуст: раньше проходило мимо
+# проверки (смотрели на сырую строку), хотя в рантайме "  " молча выключает гейт
+# (_subnet_allowed сам делает .strip()), а "," — наоборот запирает всех.
+check("список сетей из одних пробелов не стартует", _raises(
+    PORTAL_HANDOFF_SECRET="x", PORTAL_HANDOFF_AUDIENCE="trips", HANDOFF_ALLOWED_SUBNETS="   "))
+check("список сетей из одних запятых не стартует", _raises(
+    PORTAL_HANDOFF_SECRET="x", PORTAL_HANDOFF_AUDIENCE="trips", HANDOFF_ALLOWED_SUBNETS=",,,"))
+
 print(f"\nИтого: OK={ok}, FAIL={fail}")
 sys.exit(1 if fail else 0)

@@ -158,20 +158,29 @@ def validate_handoff_config(s: "Settings") -> None:
     if s.PORTAL_HANDOFF_AUDIENCE and not s.PORTAL_HANDOFF_SECRET:
         problems.append("PORTAL_HANDOFF_AUDIENCE задан, но PORTAL_HANDOFF_SECRET пуст")
     if s.PORTAL_HANDOFF_SECRET and s.PORTAL_HANDOFF_AUDIENCE:
-        if not s.HANDOFF_ALLOWED_SUBNETS:
+        # Разбираем ТАК ЖЕ, как _subnet_allowed сопоставляет сети в рантайме (split по
+        # запятой + strip каждого элемента), и требуем, чтобы РЕЗУЛЬТАТ был непустым —
+        # не сырую строку. Раньше проверялась именно сырая строка: "  " (пробелы) или ","
+        # (одни запятые) — непустые как строки, но после разбора дают ПУСТОЙ список сетей.
+        # "  " при этом молча выключал гейт (_subnet_allowed сам делает .strip() и трактует
+        # результат "" как «не ограничивать»), а "," — наоборот запирал всех (непустая
+        # сырая строка не даёт короткого выхода, но ни один элемент не проходит разбор).
+        # Одно условие на непустоту РАЗОБРАННОГО списка ловит оба случая сразу — отдельная
+        # проверка «сырая строка не пуста» не нужна.
+        parsed = [item.strip() for item in s.HANDOFF_ALLOWED_SUBNETS.split(",") if item.strip()]
+        if not parsed:
             problems.append(
                 "приём перехода включён (задан PORTAL_HANDOFF_SECRET), но HANDOFF_ALLOWED_SUBNETS "
-                "пуст — билет прошёл бы из любой сети. Впишите подсеть офиса, например 192.168.1.0/24"
+                "пуст (в том числе если состоит только из пробелов и/или запятых) — билет "
+                "прошёл бы из любой сети либо не прошёл бы ни из какой. Впишите подсеть офиса, "
+                "например 192.168.1.0/24"
             )
         else:
             # Не только «непусто», но и разбирается: опечатка вида HANDOFF_ALLOWED_SUBNETS=офис
             # иначе стартует молча, а дальше КАЖДЫЙ переход отвечает «сеть запрещена» без
             # намёка на то, что причина — в настройке, а не в человеке.
             bad = []
-            for item in s.HANDOFF_ALLOWED_SUBNETS.split(","):
-                item = item.strip()
-                if not item:
-                    continue
+            for item in parsed:
                 try:
                     ipaddress.ip_network(item, strict=False)
                 except ValueError:
