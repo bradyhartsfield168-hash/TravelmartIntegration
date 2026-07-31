@@ -4,9 +4,11 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.security import verify_password, create_token, get_current_user
 from app.models.db import get_db
 from app.models.models import User, Role
@@ -123,6 +125,99 @@ def sso_login(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
     db.commit(); db.refresh(user)
     return TokenOut(access_token=create_token(user), user=_user_out(user))
+
+
+def _subnet_allowed(client_ip: str) -> bool:
+    """Разрешена ли сеть, из которой пришёл переход. Пустая настройка = не ограничиваем."""
+    import ipaddress
+
+    raw = (settings.HANDOFF_ALLOWED_SUBNETS or "").strip()
+    if not raw:
+        return True
+    try:
+        addr = ipaddress.ip_address(client_ip)
+    except ValueError:
+        return False
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            if addr in ipaddress.ip_network(item, strict=False):
+                return True
+        except ValueError:
+            log.warning("HANDOFF_ALLOWED_SUBNETS: не разобрана сеть %r", item)
+    return False
+
+
+@router.get("/handoff")
+def handoff_login(token: str, request: Request, db: Session = Depends(get_db)):
+    """Бесшовный переход с корпоративного портала: он подписал одноразовый билет.
+
+    Билет несёт только «кто» и «как вошёл» — роль считаем сами, как при доменном входе.
+    Иначе взлом корпоративного портала означал бы администратора во всех сервисах.
+    """
+    from mfo_sso import HandoffError, verify_handoff_token
+    from app.services.ad_login import AdUnavailable, ad_get_or_create, lookup_ad_user
+    from app.services.handoff_store import DbSeenStore
+    from app.services.audit import log_action
+
+    if not settings.PORTAL_HANDOFF_SECRET or not settings.PORTAL_HANDOFF_AUDIENCE:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Переход с корпоративного портала не настроен")
+
+    # Гейт подсети — ДО проверки билета: даже верный билет не должен работать
+    # из произвольной сети.
+    client_ip = request.client.host if request.client else ""
+    if not _subnet_allowed(client_ip):
+        log.warning("Переход отклонён: адрес %s вне разрешённых сетей", client_ip)
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Переход из этой сети запрещён")
+
+    allowed_via = tuple(v.strip() for v in settings.HANDOFF_ALLOWED_VIA.split(",") if v.strip())
+    try:
+        subject = verify_handoff_token(
+            token,
+            audience=settings.PORTAL_HANDOFF_AUDIENCE,
+            secret=settings.PORTAL_HANDOFF_SECRET,
+            seen=DbSeenStore(db),
+            allowed_via=allowed_via or ("ldap",),
+        )
+    except HandoffError as exc:
+        log.warning("Переход отклонён: %s", exc.detail)   # код — в журнал, человеку по-русски
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "Ссылка входа недействительна. Вернитесь на корпоративный портал "
+                            "и нажмите плитку ещё раз.")
+
+    # Отдельные except (не единый except (AdUnavailable, Exception)): недоступность
+    # каталога — ожидаемая причина (log.warning, без трассировки), а неожиданный сбой
+    # библиотеки/сети — log.exception со стектрейсом, чтобы его можно было найти и
+    # починить. Ровно то же разделение, что в sso_login.
+    try:
+        ad = lookup_ad_user(subject.username)
+    except AdUnavailable:
+        log.warning("AD: каталог недоступен при переходе (%s)", subject.username)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Каталог домена сейчас недоступен, попробуйте позже.")
+    except Exception:  # noqa: BLE001 — неожиданный сбой не должен выглядеть как 500
+        log.exception("AD: сбой при переходе (%s)", subject.username)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Каталог домена сейчас недоступен, попробуйте позже.")
+    if ad is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Учётная запись не найдена в каталоге домена. Обратитесь в IT.")
+
+    user = ad_get_or_create(db, ad)
+    if not user.is_active:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
+    # Вход без ввода пароля должен быть виден в журнале.
+    log_action(db, "Вход с корпоративного портала",
+               f"{subject.username}, способ: {subject.via}, адрес: {client_ip}", None, user)
+    db.commit(); db.refresh(user)
+
+    # Сессию отдаём через «решётку» в адресе: она не уходит на сервер и не оседает
+    # в журналах веб-сервера, в отличие от обычных параметров ссылки.
+    return RedirectResponse(f"/#token={create_token(user)}",
+                            status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.get("/me", response_model=UserOut)
