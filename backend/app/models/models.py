@@ -250,3 +250,15 @@ class Notification(Base):
     body: Mapped[str | None] = mapped_column(Text)
     send_status: Mapped[str] = mapped_column(String(100), default="запланировано (SMTP не подключён)")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class HandoffSeen(Base):
+    """Использованные билеты бесшовного перехода: билет одноразовый.
+
+    Хранится в базе, а не в памяти процесса: при нескольких рабочих процессах
+    память одного не видна другому, и один билет прошёл бы несколько раз.
+    """
+    __tablename__ = "handoff_seen"
+
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)   # нонс из билета
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
