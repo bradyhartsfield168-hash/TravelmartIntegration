@@ -5,7 +5,7 @@
 // Полноценная мобильная версия — отдельная работа, решение владельца 2026-07-29.
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { Button, Drawer, Grid, Layout, Menu, Space, Tag, Typography } from 'antd'
+import { Button, Drawer, Grid, Layout, Menu, Space, Spin, Tag, Typography } from 'antd'
 import { MenuOutlined } from '@ant-design/icons'
 import LoginPage from './pages/LoginPage'
 import RequestsList from './pages/RequestsList'
@@ -27,9 +27,12 @@ if (tokenFromPortal) {
   localStorage.setItem('token', tokenFromPortal)
   localStorage.removeItem('user') // данные о себе подтянутся запросом /api/auth/me ниже
 }
-if (handoffError) {
+if (handoffError && !localStorage.getItem('token')) {
   // На LoginPage используется как ФЛАГ (сессия — сигнал показать свою фразу), а не как
   // текст из адреса: иначе адрес мог бы стать переносчиком чужого текста на нашу страницу.
+  // Ставим только когда человек НЕ в системе: если сессия уже есть, он просто проходит
+  // внутрь, а залежавшийся флаг всплыл бы позже — при следующем выходе он увидел бы
+  // ошибку перехода, которого не делал.
   sessionStorage.setItem('handoffError', '1')
 }
 if (tokenFromPortal || handoffError) {
@@ -48,6 +51,7 @@ function Shell() {
   const wide = Grid.useBreakpoint().md
   const token = localStorage.getItem('token')
   const [user, setUser] = useState<User | null>(() => JSON.parse(localStorage.getItem('user') ?? 'null'))
+  const [meFailed, setMeFailed] = useState(false)
 
   // После перехода с портала в хранилище есть токен, но нет данных о пользователе —
   // дотягиваем их тем же запросом, что использует остальное приложение для проверки сессии.
@@ -56,11 +60,17 @@ function Shell() {
       api.get<User>('/auth/me').then(({ data }) => {
         localStorage.setItem('user', JSON.stringify(data))
         setUser(data)
-      }).catch(() => {}) // 401 — interceptor в api.ts сам отправит на страницу входа
+      }).catch(() => setMeFailed(true)) // 401 — interceptor в api.ts сам отправит на страницу входа
     }
   }, [token, user])
 
   if (!token) return <Navigate to="/login" replace />
+  // Пока не знаем, кто вошёл (сразу после перехода с корпоративного портала данных о
+  // себе ещё нет), страницы не рисуем: список заявок выбирает вкладку ОДИН раз, при
+  // первой отрисовке, и без роли директор попадал бы в «Мои заявки» вместо «На
+  // согласовании у меня». Заодно не мигает плашка «в домене не указана ваша почта».
+  // Не дождались ответа (сервер недоступен) — на страницу входа, а не вечный кружок.
+  if (!user) return meFailed ? <Navigate to="/login" replace /> : <Spin fullscreen tip="Входим…" />
 
   const logout = () => {
     localStorage.removeItem('token')

@@ -70,7 +70,8 @@ export default function LoginPage() {
         {handoffError && (
           <Alert type="error" showIcon style={{ marginTop: 16 }}
             message="Переход с корпоративного портала не сработал"
-            description="Вернитесь на корпоративный портал и нажмите плитку «Командировки» ещё раз." />
+            description={<>Вернитесь на корпоративный портал и нажмите плитку «Командировки» ещё раз.
+              <br />Если и со второго раза не получилось — обратитесь в IT.</>} />
         )}
         {portalUrl && (
           <Alert type="info" showIcon style={{ marginTop: 16 }}
