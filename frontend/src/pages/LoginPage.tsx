@@ -1,14 +1,21 @@
 // Страница входа. Регистрации нет: учётные записи заводятся централизованно
 // (в будущем — через Active Directory).
-import { useState } from 'react'
-import { App as AntdApp, Button, Card, Form, Input, Typography } from 'antd'
+import { useEffect, useState } from 'react'
+import { App as AntdApp, Alert, Button, Card, Form, Input, Typography } from 'antd'
 import { useNavigate } from 'react-router-dom'
 import { api, errorText } from '../api'
 
 export default function LoginPage() {
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
+  const [portalUrl, setPortalUrl] = useState('')
   const { message } = AntdApp.useApp() // уведомления через тему — чёткие, без анимаций
+
+  // Адрес корпоративного портала — для подсказки тем, у кого нет доменного пароля.
+  // Пусто = не показываем (см. /api/health на сервере).
+  useEffect(() => {
+    api.get<{ portal_url: string }>('/health').then(({ data }) => setPortalUrl(data.portal_url ?? '')).catch(() => {})
+  }, [])
 
   const finish = async (values: { email?: string; password?: string }) => {
     setLoading(true)
@@ -52,6 +59,11 @@ export default function LoginPage() {
           Учётные записи выдаются администратором. Если у вас нет доступа —
           обратитесь в административный отдел.
         </Typography.Paragraph>
+        {portalUrl && (
+          <Alert type="info" showIcon style={{ marginTop: 16 }}
+            message="Нет доменного пароля?"
+            description={<>Зайдите через корпоративный портал: <a href={portalUrl} target="_blank" rel="noopener">{portalUrl}</a> — там нажмите плитку «Командировки».</>} />
+        )}
       </Card>
     </div>
   )

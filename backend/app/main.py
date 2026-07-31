@@ -132,8 +132,12 @@ def _start_corteos_poller():
 
 @app.get("/api/health")
 def health():
-    """Проверка, что сервер жив."""
-    return {"status": "ok"}
+    """Проверка, что сервер жив. Заодно отдаёт признаки для страницы входа
+    (без авторизации — она вызывается ДО входа): адрес корпоративного портала,
+    пусто = подсказку про переход не показывать."""
+    from app.core.config import settings
+
+    return {"status": "ok", "portal_url": settings.PORTAL_URL}
 
 
 # --- Боевой режим: сервер сам отдаёт собранный интерфейс (frontend/dist) ---

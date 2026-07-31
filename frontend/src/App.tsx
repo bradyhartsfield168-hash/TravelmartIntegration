@@ -3,7 +3,7 @@
 // Мобильные устройства: сделан МИНИМУМ — интерфейс не разваливается на узком экране
 // (меню прячется в кнопку, страница не едет вбок, таблицы прокручиваются внутри себя).
 // Полноценная мобильная версия — отдельная работа, решение владельца 2026-07-29.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { Button, Drawer, Grid, Layout, Menu, Space, Tag, Typography } from 'antd'
 import { MenuOutlined } from '@ant-design/icons'
@@ -14,7 +14,18 @@ import RequestDetailPage from './pages/RequestDetail'
 import EmployeesPage from './pages/EmployeesPage'
 import JournalPage from './pages/JournalPage'
 import { menuItemsFor } from './menu'
+import { api } from './api'
 import type { User } from './api'
+
+// Возврат с корпоративного портала: сессия приходит после решётки — она не уходит
+// на сервер и не оседает в журналах веб-сервера. Подхватываем один раз, до чтения
+// localStorage, чтобы Shell сразу увидел токен.
+const fromPortal = window.location.hash.match(/token=([^&]+)/)
+if (fromPortal) {
+  localStorage.setItem('token', fromPortal[1])
+  localStorage.removeItem('user') // данные о себе подтянутся запросом /api/auth/me ниже
+  window.location.hash = ''
+}
 
 function Shell() {
   const navigate = useNavigate()
@@ -23,7 +34,18 @@ function Shell() {
   // md = 768 точек: ниже этого меню уезжает в выдвижную панель по кнопке
   const wide = Grid.useBreakpoint().md
   const token = localStorage.getItem('token')
-  const user: User | null = JSON.parse(localStorage.getItem('user') ?? 'null')
+  const [user, setUser] = useState<User | null>(() => JSON.parse(localStorage.getItem('user') ?? 'null'))
+
+  // После перехода с портала в хранилище есть токен, но нет данных о пользователе —
+  // дотягиваем их тем же запросом, что использует остальное приложение для проверки сессии.
+  useEffect(() => {
+    if (token && !user) {
+      api.get<User>('/auth/me').then(({ data }) => {
+        localStorage.setItem('user', JSON.stringify(data))
+        setUser(data)
+      }).catch(() => {}) // 401 — interceptor в api.ts сам отправит на страницу входа
+    }
+  }, [token, user])
 
   if (!token) return <Navigate to="/login" replace />
 
