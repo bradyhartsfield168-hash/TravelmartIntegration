@@ -108,11 +108,14 @@ class Settings(BaseSettings):
     CORTEOS_ENABLED: bool = False
     CORTEOS_AUTH_URL: str = "https://stage1.corteos.ru/XmlGate/V3/Authorization.asmx"
     CORTEOS_ORDERS_URL: str = "https://stage1.corteos.ru/XmlGate/EndCustomer/EndCustomerAPI.asmx"
-    # ⚠️ адрес перехода у демо-стенда только http, а в запросе уходит ключ договора
-    # (GroupSecurityKey) открытым текстом. Работать так можно, но в бою заменить на
-    # https-адрес партнёра: пока адрес на http, портал пишет об этом в журнал при каждом
-    # переходе (см. build_sso_link).
-    CORTEOS_SSO_URL: str = "http://test.sso.corteos.ru/XmlGate/DataService.asmx"
+    # Адрес перехода — по https: в запросе уходит ключ договора (GroupSecurityKey), по http
+    # он шёл бы открытым текстом. Прежняя запись «у демо-стенда только http» ошибочна —
+    # 31.07 проверено, хост отвечает и по https, и их же документация (раздел SSO, «частые
+    # вопросы») называет тестовой средой именно https://test.sso.corteos.ru/.
+    # Боевой адрес партнёра — https://prd.sso.corteos.ru/XmlGate/DataService.asmx.
+    # Если адрес всё же окажется на http, портал пишет предупреждение в журнал при каждом
+    # переходе (см. build_sso_link) — эту защиту не снимать.
+    CORTEOS_SSO_URL: str = "https://test.sso.corteos.ru/XmlGate/DataService.asmx"
     CORTEOS_PORTAL_URL: str = ""        # адрес личного кабинета: на него ведёт ссылка перехода
     CORTEOS_LOGIN: str = ""             # почта учётной записи — только в .env
     CORTEOS_PASSWORD: str = ""          # пароль — только в .env

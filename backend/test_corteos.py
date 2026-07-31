@@ -242,6 +242,18 @@ finally:
 check("после отказа авторизации кэш токена сброшен", corteos._token is None,
       f"получено {corteos._token}")
 
+# По их «Введению» просроченный токен отдаётся кодом 500, а не 401 — раньше портал такой
+# ответ за отказ авторизации не считал и оставался с мёртвым токеном до перезапуска.
+corteos._token = ("STALE", datetime.now() + timedelta(hours=1))
+corteos.urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(
+    urllib.error.HTTPError("http://x", 500, "Internal Server Error", None, None))
+try:
+    corteos.fetch_reservation(id_complex=1)
+finally:
+    corteos.urllib.request.urlopen = _orig_urlopen
+check("просроченный токен (ответ 500) тоже сбрасывает кэш", corteos._token is None,
+      f"получено {corteos._token}")
+
 print("\n=== 6. Битый (не-XML) ответ партнёра не роняет разбор ===")
 # Воспроизводим находку ревью: страница ошибки прокси / обрезанное тело вместо XML.
 # Раньше падало исключением не в get_token, а в fetch_reservation/list_changed_reserves,
