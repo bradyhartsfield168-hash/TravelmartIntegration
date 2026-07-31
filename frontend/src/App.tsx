@@ -17,14 +17,27 @@ import { menuItemsFor } from './menu'
 import { api } from './api'
 import type { User } from './api'
 
-// Возврат с корпоративного портала: сессия приходит после решётки — она не уходит
-// на сервер и не оседает в журналах веб-сервера. Подхватываем один раз, до чтения
-// localStorage, чтобы Shell сразу увидел токен.
-const fromPortal = window.location.hash.match(/token=([^&]+)/)
-if (fromPortal) {
-  localStorage.setItem('token', fromPortal[1])
+// Возврат с корпоративного портала: сессия (или, при отказе, пометка об ошибке)
+// приходит после решётки — не уходит на сервер и не оседает в журналах веб-сервера.
+// Разбираем один раз при загрузке модуля, до того как Shell впервые прочитает localStorage.
+const hashParams = new URLSearchParams(window.location.hash.slice(1))
+const tokenFromPortal = hashParams.get('token')
+const handoffError = hashParams.get('handoff_error')
+if (tokenFromPortal) {
+  localStorage.setItem('token', tokenFromPortal)
   localStorage.removeItem('user') // данные о себе подтянутся запросом /api/auth/me ниже
-  window.location.hash = ''
+}
+if (handoffError) {
+  // На LoginPage используется как ФЛАГ (сессия — сигнал показать свою фразу), а не как
+  // текст из адреса: иначе адрес мог бы стать переносчиком чужого текста на нашу страницу.
+  sessionStorage.setItem('handoffError', '1')
+}
+if (tokenFromPortal || handoffError) {
+  // replaceState, а не location.hash = '': присваивание hash добавляет НОВУЮ запись
+  // в историю поверх старой (та, что с токеном/пометкой в адресе, никуда не девается) —
+  // кнопка «Назад» показала бы её снова. replaceState меняет текущую запись на месте,
+  // не трогая обычные параметры адреса (pathname/search) — только решётку убирает.
+  window.history.replaceState(null, '', window.location.pathname + window.location.search)
 }
 
 function Shell() {

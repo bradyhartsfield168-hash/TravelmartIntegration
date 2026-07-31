@@ -13,6 +13,13 @@ def check(name, cond, extra=""):
     if cond: ok += 1; print(f"  [OK] {name}")
     else: fail += 1; print(f"  [FAIL] {name} {extra}")
 
+def is_error_redirect(r):
+    """Отказ теперь — не JSON со статусом/текстом (подсказка тому, кто подбирает билет),
+    а редирект на страницу входа с ПОМЕТКОЙ об ошибке — тем же кодом 303, что и успех.
+    Различить их можно только по содержимому Location."""
+    loc = r.headers.get("location", "")
+    return r.status_code == 303 and "handoff_error=1" in loc and "token=" not in loc
+
 from app.models.db import SessionLocal
 from app.models.models import HandoffSeen
 from app.services.handoff_store import DbSeenStore
@@ -61,19 +68,21 @@ def ticket(**kw):
     return issue_handoff_token(**params)
 
 # Успешный переход + запись в журнал проверяем только если каталог домена отвечает:
-# без него человека не опознать, и это не дефект приёма.
+# без него человека не опознать, и это не дефект приёма. Успех и «каталог недоступен»
+# теперь оба отвечают 303 — различаем по содержимому Location, не по коду ответа.
 audit_before = db.query(AuditLog).filter(AuditLog.action == "Вход с корпоративного портала").count()
 r = client.get("/api/auth/handoff", params={"token": ticket()})
-if r.status_code in (302, 303, 307):
-    check("верный билет пускает и перенаправляет", "token=" in r.headers.get("location", ""))
+_loc = r.headers.get("location", "")
+if r.status_code in (302, 303, 307) and "token=" in _loc:
+    check("верный билет пускает и перенаправляет", True)
     audit_after = db.query(AuditLog).filter(AuditLog.action == "Вход с корпоративного портала").count()
     check("вход без пароля попал в журнал", audit_after == audit_before + 1,
           f"было {audit_before}, стало {audit_after}")
 else:
-    print(f"  [ПРОПУСК] каталог домена недоступен (ответ {r.status_code}) — успешный путь не проверен")
+    print(f"  [ПРОПУСК] каталог домена недоступен (ответ {r.status_code}, {_loc!r}) — успешный путь не проверен")
 
 r = client.get("/api/auth/handoff", params={"token": ticket() + "x"})
-check("испорченный билет отвергнут", r.status_code == 400, f"получено {r.status_code}")
+check("испорченный билет отвергнут", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 
 # Подделка СОДЕРЖИМОГО, а не просто мусор в конце: меняем логин на "administrator" внутри
 # payload и оставляем старую подпись — она посчитана по-другому payload и не сойдётся.
@@ -86,7 +95,7 @@ tampered_enc = base64.urlsafe_b64encode(
     json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
 ).decode().rstrip("=")
 r = client.get("/api/auth/handoff", params={"token": f"{tampered_enc}.{sig}"})
-check("подделанное содержимое билета (чужой логин) отвергнуто", r.status_code == 400, f"получено {r.status_code}")
+check("подделанное содержимое билета (чужой логин) отвергнуто", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 
 # Журналу нельзя доверять содержимое НЕПРОВЕРЕННОГО билета как есть: логин туда идёт до
 # проверки подписи (_peek_username — только диагностика). Перевод строки в логине не
@@ -112,7 +121,7 @@ evil_login = "bordey.n\nПереход ПРИНЯТ, логин=bordey.n, рол
 evil_token = issue_handoff_token(username=evil_login, audience="другой-сервис", secret=SECRET, via="ldap")
 _cap.records.clear()
 r = client.get("/api/auth/handoff", params={"token": evil_token})
-check("билет с переводом строки в логине отклонён", r.status_code == 400, f"получено {r.status_code}")
+check("билет с переводом строки в логине отклонён", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 reject_msgs = [m for m in _cap.records if "Переход отклонён" in m]
 lines_in_msg = len(reject_msgs[0].splitlines()) if reject_msgs else 0
 check("перевод строки в логине не породил вторую строку в журнале",
@@ -125,7 +134,7 @@ check("перевод строки в логине не породил втор�
 huge_token = issue_handoff_token(username="x" * 4000, audience="trips", secret=SECRET, via="ldap")
 _cap.records.clear()
 r = client.get("/api/auth/handoff", params={"token": huge_token})
-check("билет с логином на 4000 символов отклонён", r.status_code == 400, f"получено {r.status_code}")
+check("билет с логином на 4000 символов отклонён", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 reject_msgs = [m for m in _cap.records if "Переход отклонён" in m]
 msg_len = len(reject_msgs[0]) if reject_msgs else -1
 check("огромный логин в журнале обрезан, а не раздувает запись",
@@ -136,34 +145,43 @@ _auth_log.removeHandler(_cap)
 
 r = client.get("/api/auth/handoff", params={"token": issue_handoff_token(
     username="yudina.i", audience="trips", secret="чужой-секрет", via="ldap")})
-check("чужая подпись отвергнута", r.status_code == 400, f"получено {r.status_code}")
+check("чужая подпись отвергнута", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 
 r = client.get("/api/auth/handoff", params={"token": ticket(audience="другой-сервис")})
-check("билет чужого сервиса отвергнут", r.status_code == 400, f"получено {r.status_code}")
+check("билет чужого сервиса отвергнут", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 
 r = client.get("/api/auth/handoff", params={"token": ticket(via="breakglass")})
-check("аварийный вход по умолчанию отвергнут", r.status_code == 400, f"получено {r.status_code}")
+check("аварийный вход по умолчанию отвергнут", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 
 # Выдан 10 минут назад, срок жизни — 60 сек: далеко за пределами 60-секундного допуска.
 r = client.get("/api/auth/handoff", params={"token": ticket(now=int(time.time()) - 600)})
-check("просроченный билет отвергнут", r.status_code == 400, f"получено {r.status_code}")
+check("просроченный билет отвергнут", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 
 one = ticket()
 client.get("/api/auth/handoff", params={"token": one})
 r = client.get("/api/auth/handoff", params={"token": one})
-check("повторный билет отвергнут", r.status_code == 400, f"получено {r.status_code}")
+check("повторный билет отвергнут", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 
 # Гейт сети — с настоящими IP по обе стороны подсети, а не с адресом тестового клиента
-# ("testclient" — не IP вообще: с ним ЛЮБАЯ непустая настройка даёт 403 независимо от того,
-# правильно ли работает сопоставление, так что раньше отрицательная проверка зеленела бы
-# даже при сломанном сравнении сетей).
+# ("testclient" — не IP вообще: с ним ЛЮБАЯ непустая настройка давала бы отказ независимо от
+# того, правильно ли работает сопоставление, так что раньше отрицательная проверка зеленела
+# бы даже при сломанном сравнении сетей). Отказ теперь не виден по коду ответа (везде 303) —
+# гейт проверяем по журналу (тем же приёмом _CaptureHandler, что и выше).
+_cap2 = _CaptureHandler()
+_auth_log.addHandler(_cap2)
 client_in = TestClient(app.main.app, follow_redirects=False, client=("192.168.1.77", 51234))
 client_out = TestClient(app.main.app, follow_redirects=False, client=("10.5.5.5", 51234))
 settings.HANDOFF_ALLOWED_SUBNETS = "192.168.1.0/24"
+_cap2.records.clear()
 r = client_in.get("/api/auth/handoff", params={"token": ticket()})
-check("адрес из разрешённой сети проходит гейт", r.status_code != 403, f"получено {r.status_code}")
+check("адрес из разрешённой сети проходит гейт",
+      not any("вне разрешённых сетей" in m for m in _cap2.records), str(_cap2.records))
+_cap2.records.clear()
 r = client_out.get("/api/auth/handoff", params={"token": ticket()})
-check("переход из чужой сети отвергнут", r.status_code == 403, f"получено {r.status_code}")
+check("переход из чужой сети отвергнут",
+      is_error_redirect(r) and any("вне разрешённых сетей" in m for m in _cap2.records),
+      f"получено {r.status_code}, журнал: {_cap2.records}")
+_auth_log.removeHandler(_cap2)
 
 # IPv4-адрес, обёрнутый в IPv6 (двойной стек) — должен совпасть с обычным IPv4 CIDR.
 from app.api.auth import _subnet_allowed
@@ -198,7 +216,7 @@ def _fake_lookup_ad_user(username):
 ad_login_mod.lookup_ad_user = _fake_lookup_ad_user
 try:
     r = client.get("/api/auth/handoff", params={"token": ticket(username=TEST_DISABLED_LOGIN)})
-    check("отключённая учётная запись отвергнута", r.status_code == 403, f"получено {r.status_code}")
+    check("отключённая учётная запись отвергнута", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 finally:
     ad_login_mod.lookup_ad_user = _real_lookup_ad_user
     db.query(User).filter(User.email == TEST_DISABLED_EMAIL).delete()
@@ -206,8 +224,8 @@ finally:
 
 settings.PORTAL_HANDOFF_SECRET = ""
 r = client.get("/api/auth/handoff", params={"token": ticket()})
-check("выключенный приём отвечает понятно, а не ошибкой сервера",
-      r.status_code == 503, f"получено {r.status_code}")
+check("выключенный приём уводит на страницу входа, а не ошибкой сервера",
+      is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 settings.PORTAL_HANDOFF_SECRET = SECRET
 settings.HANDOFF_ALLOWED_SUBNETS = ""
 

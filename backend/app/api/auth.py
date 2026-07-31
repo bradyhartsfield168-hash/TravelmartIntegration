@@ -193,16 +193,26 @@ def handoff_login(token: str, request: Request, db: Session = Depends(get_db)):
     from app.services.handoff_store import DbSeenStore
     from app.services.audit import log_action
 
+    # Сюда приходят прямым переходом браузера (не запросом из нашего интерфейса) —
+    # обычный HTTPException показал бы голый машинный JSON, для генерального директора
+    # это единственная дверь входа. Поэтому любой отказ уводит на страницу входа с
+    # ПОМЕТКОЙ (не текстом!) об ошибке — свою фразу LoginPage покажет сам, по факту
+    # пометки, а не по содержимому адреса; так адрес не становится переносчиком чужого
+    # текста на нашу страницу. Что именно не так с билетом — как и раньше, только в
+    # журнал сервера (это подсказка тому, кто подбирает билет, наружу её не отдаём).
+    def fail() -> RedirectResponse:
+        return RedirectResponse("/#handoff_error=1", status_code=status.HTTP_303_SEE_OTHER)
+
     if not settings.PORTAL_HANDOFF_SECRET or not settings.PORTAL_HANDOFF_AUDIENCE:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "Переход с корпоративного портала не настроен")
+        log.warning("Переход отклонён: приём не настроен (нет секрета/имени сервиса)")
+        return fail()
 
     # Гейт подсети — ДО проверки билета: даже верный билет не должен работать
     # из произвольной сети.
     client_ip = request.client.host if request.client else ""
     if not _subnet_allowed(client_ip):
         log.warning("Переход отклонён: адрес %s вне разрешённых сетей", client_ip)
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Переход из этой сети запрещён")
+        return fail()
 
     allowed_via = tuple(v.strip() for v in settings.HANDOFF_ALLOWED_VIA.split(",") if v.strip())
     try:
@@ -221,9 +231,7 @@ def handoff_login(token: str, request: Request, db: Session = Depends(get_db)):
         # поддельную строку. Адрес трогать так не нужно — он из соединения, достоверный.
         log.warning("Переход отклонён (%s): логин=%r, адрес=%s",
                     exc.detail, _peek_username(token), client_ip)
-        raise HTTPException(status.HTTP_400_BAD_REQUEST,
-                            "Ссылка входа недействительна. Вернитесь на корпоративный портал "
-                            "и нажмите плитку ещё раз.")
+        return fail()
 
     # Отдельные except (не единый except (AdUnavailable, Exception)): недоступность
     # каталога — ожидаемая причина (log.warning, без трассировки), а неожиданный сбой
@@ -233,19 +241,18 @@ def handoff_login(token: str, request: Request, db: Session = Depends(get_db)):
         ad = lookup_ad_user(subject.username)
     except AdUnavailable:
         log.warning("AD: каталог недоступен при переходе (%s)", subject.username)
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "Каталог домена сейчас недоступен, попробуйте позже.")
+        return fail()
     except Exception:  # noqa: BLE001 — неожиданный сбой не должен выглядеть как 500
         log.exception("AD: сбой при переходе (%s)", subject.username)
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
-                            "Каталог домена сейчас недоступен, попробуйте позже.")
+        return fail()
     if ad is None:
-        raise HTTPException(status.HTTP_403_FORBIDDEN,
-                            "Учётная запись не найдена в каталоге домена. Обратитесь в IT.")
+        log.warning("Переход отклонён: учётная запись %s не найдена в каталоге домена", subject.username)
+        return fail()
 
     user = ad_get_or_create(db, ad)
     if not user.is_active:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
+        log.warning("Переход отклонён: учётная запись %s отключена", user.email)
+        return fail()
     # Вход без ввода пароля должен быть виден в журнале.
     log_action(db, "Вход с корпоративного портала",
                f"{subject.username}, способ: {subject.via}, адрес: {client_ip}", None, user)

@@ -9,12 +9,20 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
   const [portalUrl, setPortalUrl] = useState('')
+  // Переход с корпоративного портала не удался (просроченный/уже использованный билет
+  // и т.п.) — App.tsx оставил ФЛАГ в sessionStorage (не текст из адреса: свою фразу
+  // показываем сами, по факту флага, чтобы адрес не мог подсунуть на страницу чужой текст).
+  const [handoffError, setHandoffError] = useState(false)
   const { message } = AntdApp.useApp() // уведомления через тему — чёткие, без анимаций
 
   // Адрес корпоративного портала — для подсказки тем, у кого нет доменного пароля.
   // Пусто = не показываем (см. /api/health на сервере).
   useEffect(() => {
     api.get<{ portal_url: string }>('/health').then(({ data }) => setPortalUrl(data.portal_url ?? '')).catch(() => {})
+    if (sessionStorage.getItem('handoffError')) {
+      setHandoffError(true)
+      sessionStorage.removeItem('handoffError')
+    }
   }, [])
 
   const finish = async (values: { email?: string; password?: string }) => {
@@ -59,6 +67,11 @@ export default function LoginPage() {
           Учётные записи выдаются администратором. Если у вас нет доступа —
           обратитесь в административный отдел.
         </Typography.Paragraph>
+        {handoffError && (
+          <Alert type="error" showIcon style={{ marginTop: 16 }}
+            message="Переход с корпоративного портала не сработал"
+            description="Вернитесь на корпоративный портал и нажмите плитку «Командировки» ещё раз." />
+        )}
         {portalUrl && (
           <Alert type="info" showIcon style={{ marginTop: 16 }}
             message="Нет доменного пароля?"
