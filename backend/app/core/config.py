@@ -139,4 +139,32 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 
+def validate_handoff_config(s: "Settings") -> None:
+    """«Полконфига хуже, чем никакого» (тот же принцип, что в Config.validate() библиотеки
+    mfo-sso — см. .sso-ref/src/mfo_sso/config.py). Половинчатые или небезопасные настройки
+    перехода не должны молча заработать наполовину: портал обязан упасть при старте с
+    понятным сообщением, а не отвечать всем «Ссылка недействительна» без объяснения причины.
+
+    Вызывается один раз при импорте модуля (см. вызов ниже) и отдельно в тестах —
+    на отдельно собранном Settings(...), без побочных эффектов для живого процесса.
+    """
+    problems: list[str] = []
+    if s.PORTAL_HANDOFF_SECRET and not s.PORTAL_HANDOFF_AUDIENCE:
+        problems.append(
+            "PORTAL_HANDOFF_SECRET задан, но PORTAL_HANDOFF_AUDIENCE пуст "
+            "(нужно короткое имя этого сервиса — оно же внутри подписи билета)"
+        )
+    if s.PORTAL_HANDOFF_AUDIENCE and not s.PORTAL_HANDOFF_SECRET:
+        problems.append("PORTAL_HANDOFF_AUDIENCE задан, но PORTAL_HANDOFF_SECRET пуст")
+    if s.PORTAL_HANDOFF_SECRET and s.PORTAL_HANDOFF_AUDIENCE and not s.HANDOFF_ALLOWED_SUBNETS:
+        problems.append(
+            "приём перехода включён (задан PORTAL_HANDOFF_SECRET), но HANDOFF_ALLOWED_SUBNETS "
+            "пуст — билет прошёл бы из любой сети. Впишите подсеть офиса, например 192.168.1.0/24"
+        )
+    if problems:
+        raise RuntimeError("Настройки бесшовного перехода (PORTAL_HANDOFF_*) некорректны: "
+                           + "; ".join(problems))
+
+
 settings = Settings()
+validate_handoff_config(settings)

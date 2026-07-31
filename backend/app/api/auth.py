@@ -137,7 +137,14 @@ def _subnet_allowed(client_ip: str) -> bool:
     try:
         addr = ipaddress.ip_address(client_ip)
     except ValueError:
+        log.warning("Переход отклонён: адрес %r не распознан как IP", client_ip)
         return False
+    # Двойной стек IPv4/IPv6 иногда отдаёт IPv4-адрес обёрнутым в IPv6
+    # (::ffff:192.168.1.50) — разворачиваем его. Без этого HANDOFF_ALLOWED_SUBNETS,
+    # записанный обычным IPv4 CIDR (как сейчас), не совпал бы ни с одним таким адресом,
+    # и вход отвалился бы у всех разом, если сервер когда-нибудь поднимут на IPv6.
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
     for item in raw.split(","):
         item = item.strip()
         if not item:
@@ -148,6 +155,22 @@ def _subnet_allowed(client_ip: str) -> bool:
         except ValueError:
             log.warning("HANDOFF_ALLOWED_SUBNETS: не разобрана сеть %r", item)
     return False
+
+
+def _peek_username(token: str) -> str:
+    """Логин из билета — ТОЛЬКО для журнала при отказе, без проверки подписи (билет мог
+    её не пройти). Кто именно прислал плохой билет — полезно знать, чтобы отследить серию
+    попыток переигровки/подбора; на решение «пускать/не пускать» это никак не влияет."""
+    import base64
+    import json
+
+    try:
+        encoded = (token or "").split(".", 1)[0]
+        pad = "=" * (-len(encoded) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(encoded + pad))
+        return str(payload.get("u", "?"))
+    except Exception:  # noqa: BLE001 — это диагностика, а не проверка; любой сбой = "?"
+        return "?"
 
 
 @router.get("/handoff")
@@ -183,7 +206,10 @@ def handoff_login(token: str, request: Request, db: Session = Depends(get_db)):
             allowed_via=allowed_via or ("ldap",),
         )
     except HandoffError as exc:
-        log.warning("Переход отклонён: %s", exc.detail)   # код — в журнал, человеку по-русски
+        # Код — в журнал вместе с логином (лучшая попытка, билет мог не пройти проверку)
+        # и адресом: без этого серию попыток переигровки/подбора потом не отследить.
+        log.warning("Переход отклонён (%s): логин=%s, адрес=%s",
+                    exc.detail, _peek_username(token), client_ip)
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             "Ссылка входа недействительна. Вернитесь на корпоративный портал "
                             "и нажмите плитку ещё раз.")
