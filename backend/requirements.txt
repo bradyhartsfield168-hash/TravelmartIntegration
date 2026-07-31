@@ -26,7 +26,12 @@ openpyxl==3.1.5
 #   password <deploy-token>
 # deploy-token — GitLab → Settings → Repository → Deploy tokens, право read_repository.
 # Локально сейчас установлена из склонированной копии (.sso-ref).
-mfo-sso @ git+https://git.mfo.local/mfo/company-projects/mfo-sso.git@v1.0.0
+# 1.1.1 (31.07.2026): роль теперь видна и у тех, чья группа доступа приходит
+# наследованием (группа внутри группы) — раньше читались только прямые группы.
+# Проверено на живом каталоге: по всем 231 учётной записи роли не изменились
+# ни у кого (36 человек с ролью до и после), то есть обновление ничего не ломает.
+# Выключатель разворота вложенности, если понадобится: MFO_SSO_NESTED_GROUPS=0.
+mfo-sso @ git+https://git.mfo.local/mfo/company-projects/mfo-sso.git@v1.1.1
 ldap3==2.9.1
 # Нужен TestClient в test_ad_login.py (starlette.testclient требует httpx)
 httpx==0.28.1
