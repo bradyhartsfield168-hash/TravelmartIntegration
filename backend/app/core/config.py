@@ -143,6 +143,21 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 
+def split_list(raw: str) -> list[str]:
+    """Настройка «через запятую» → список непустых значений.
+
+    Одна функция на все места: проверка при старте и проверка во время работы обязаны
+    разбирать настройку ОДИНАКОВО, иначе портал стартует с настройкой, которая в работе
+    означает совсем другое (например «  » — как строка непустая, а сетей в ней ноль).
+    """
+    return [item.strip() for item in (raw or "").split(",") if item.strip()]
+
+
+# Способы входа, которые вообще бывают в билете (см. mfo_sso/handoff.py): доменный
+# пароль и аварийная учётка корпоративного портала.
+HANDOFF_VIA_KNOWN = ("ldap", "breakglass")
+
+
 def validate_handoff_config(s: "Settings") -> None:
     """«Полконфига хуже, чем никакого» (тот же принцип, что в Config.validate() библиотеки
     mfo-sso — см. .sso-ref/src/mfo_sso/config.py). Половинчатые или небезопасные настройки
@@ -161,16 +176,10 @@ def validate_handoff_config(s: "Settings") -> None:
     if s.PORTAL_HANDOFF_AUDIENCE and not s.PORTAL_HANDOFF_SECRET:
         problems.append("PORTAL_HANDOFF_AUDIENCE задан, но PORTAL_HANDOFF_SECRET пуст")
     if s.PORTAL_HANDOFF_SECRET and s.PORTAL_HANDOFF_AUDIENCE:
-        # Разбираем ТАК ЖЕ, как _subnet_allowed сопоставляет сети в рантайме (split по
-        # запятой + strip каждого элемента), и требуем, чтобы РЕЗУЛЬТАТ был непустым —
-        # не сырую строку. Раньше проверялась именно сырая строка: "  " (пробелы) или ","
-        # (одни запятые) — непустые как строки, но после разбора дают ПУСТОЙ список сетей.
-        # "  " при этом молча выключал гейт (_subnet_allowed сам делает .strip() и трактует
-        # результат "" как «не ограничивать»), а "," — наоборот запирал всех (непустая
-        # сырая строка не даёт короткого выхода, но ни один элемент не проходит разбор).
-        # Одно условие на непустоту РАЗОБРАННОГО списка ловит оба случая сразу — отдельная
-        # проверка «сырая строка не пуста» не нужна.
-        parsed = [item.strip() for item in s.HANDOFF_ALLOWED_SUBNETS.split(",") if item.strip()]
+        # Требуем непустой РАЗОБРАННЫЙ список сетей (split_list — та же функция, что
+        # разбирает настройку в работе), а не непустую сырую строку: "  " (пробелы) молча
+        # выключил бы ограничение по сети, а "," — наоборот запер бы всех.
+        parsed = split_list(s.HANDOFF_ALLOWED_SUBNETS)
         if not parsed:
             problems.append(
                 "приём перехода включён (задан PORTAL_HANDOFF_SECRET), но HANDOFF_ALLOWED_SUBNETS "
@@ -193,6 +202,16 @@ def validate_handoff_config(s: "Settings") -> None:
                     "HANDOFF_ALLOWED_SUBNETS содержит нераспознанные подсети: "
                     + ", ".join(repr(b) for b in bad) + " (нужен вид 192.168.1.0/24)"
                 )
+        # Опечатка в способах входа («ldp» вместо «ldap») иначе стартует молча, а дальше
+        # КАЖДЫЙ переход отвергается — с виду без причины: такого способа не бывает
+        # ни в одном билете.
+        via = split_list(s.HANDOFF_ALLOWED_VIA)
+        bad_via = [v for v in via if v not in HANDOFF_VIA_KNOWN]
+        if not via or bad_via:
+            problems.append(
+                "HANDOFF_ALLOWED_VIA задан неверно (" + (s.HANDOFF_ALLOWED_VIA or "пусто")
+                + "): допустимы только " + ", ".join(HANDOFF_VIA_KNOWN)
+            )
     if problems:
         raise RuntimeError("Настройки бесшовного перехода (PORTAL_HANDOFF_*) некорректны: "
                            + "; ".join(problems))

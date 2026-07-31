@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.core.config import settings, split_list
 from app.core.security import verify_password, create_token, get_current_user
 from app.models.db import get_db
 from app.models.models import User, Role
@@ -131,8 +131,8 @@ def _subnet_allowed(client_ip: str) -> bool:
     """Разрешена ли сеть, из которой пришёл переход. Пустая настройка = не ограничиваем."""
     import ipaddress
 
-    raw = (settings.HANDOFF_ALLOWED_SUBNETS or "").strip()
-    if not raw:
+    nets = split_list(settings.HANDOFF_ALLOWED_SUBNETS)
+    if not nets:
         return True
     try:
         addr = ipaddress.ip_address(client_ip)
@@ -145,40 +145,13 @@ def _subnet_allowed(client_ip: str) -> bool:
     # и вход отвалился бы у всех разом, если сервер когда-нибудь поднимут на IPv6.
     if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
         addr = addr.ipv4_mapped
-    for item in raw.split(","):
-        item = item.strip()
-        if not item:
-            continue
+    for item in nets:
         try:
             if addr in ipaddress.ip_network(item, strict=False):
                 return True
         except ValueError:
             log.warning("HANDOFF_ALLOWED_SUBNETS: не разобрана сеть %r", item)
     return False
-
-
-def _peek_username(token: str) -> str:
-    """Логин из билета — ТОЛЬКО для журнала при отказе, без проверки подписи (билет мог
-    её не пройти). Кто именно прислал плохой билет — полезно знать, чтобы отследить серию
-    попыток переигровки/подбора; на решение «пускать/не пускать» это никак не влияет.
-
-    Билет НЕ проверен — значение может быть чем угодно: перевод строки, управляющие
-    символы, тысячи байт. Обрезаем длину (120 — тот же предел, что библиотека применяет
-    к ПРОВЕРЕННОМУ логину, см. _MAX_USERNAME_LEN в mfo_sso/handoff.py) и полагаемся на то,
-    что вызывающий код печатает результат через %r (не %s) — repr() экранирует переводы
-    строк и управляющие символы. Без этого один билет с "\\n" в логине мог бы вписать в
-    журнал вторую, полностью выдуманную строку."""
-    import base64
-    import json
-
-    try:
-        encoded = (token or "").split(".", 1)[0]
-        pad = "=" * (-len(encoded) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(encoded + pad))
-        value = str(payload.get("u", "?"))
-    except Exception:  # noqa: BLE001 — это диагностика, а не проверка; любой сбой = "?"
-        return "?"
-    return value[:120]
 
 
 @router.get("/handoff")
@@ -214,7 +187,7 @@ def handoff_login(token: str, request: Request, db: Session = Depends(get_db)):
         log.warning("Переход отклонён: адрес %s вне разрешённых сетей", client_ip)
         return fail()
 
-    allowed_via = tuple(v.strip() for v in settings.HANDOFF_ALLOWED_VIA.split(",") if v.strip())
+    allowed_via = tuple(split_list(settings.HANDOFF_ALLOWED_VIA))
     try:
         subject = verify_handoff_token(
             token,
@@ -224,13 +197,10 @@ def handoff_login(token: str, request: Request, db: Session = Depends(get_db)):
             allowed_via=allowed_via or ("ldap",),
         )
     except HandoffError as exc:
-        # Код — в журнал вместе с логином (лучшая попытка, билет мог не пройти проверку)
-        # и адресом: без этого серию попыток переигровки/подбора потом не отследить.
-        # %r у логина (не %s!): значение из непроверенного билета, repr() экранирует
-        # переводы строк и управляющие символы — иначе можно вписать в журнал вторую,
-        # поддельную строку. Адрес трогать так не нужно — он из соединения, достоверный.
-        log.warning("Переход отклонён (%s): логин=%r, адрес=%s",
-                    exc.detail, _peek_username(token), client_ip)
+        # Код отказа и адрес — в журнал: по ним видно серию попыток переигровки/подбора.
+        # Логина в записи нет намеренно: он лежит в НЕПРОВЕРЕННОМ билете, то есть является
+        # выдумкой отправителя, и в журнале от него только вред.
+        log.warning("Переход отклонён (%s): адрес=%s", exc.detail, client_ip)
         return fail()
 
     # Отдельные except (не единый except (AdUnavailable, Exception)): недоступность
@@ -249,7 +219,15 @@ def handoff_login(token: str, request: Request, db: Session = Depends(get_db)):
         log.warning("Переход отклонён: учётная запись %s не найдена в каталоге домена", subject.username)
         return fail()
 
-    user = ad_get_or_create(db, ad)
+    # Заведение/обновление учётной записи — тоже под защитой: сбой базы на самом первом
+    # переходе директора иначе показал бы ему голый машинный текст ошибки вместо
+    # страницы входа с понятной фразой (это его единственная дверь).
+    try:
+        user = ad_get_or_create(db, ad)
+    except Exception:  # noqa: BLE001
+        log.exception("Переход: не удалось завести/обновить учётную запись (%s)", subject.username)
+        db.rollback()
+        return fail()
     if not user.is_active:
         log.warning("Переход отклонён: учётная запись %s отключена", user.email)
         return fail()

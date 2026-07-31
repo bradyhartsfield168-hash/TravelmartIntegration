@@ -356,13 +356,56 @@ def ad_login_overrides() -> dict[str, dict]:
     return result
 
 
+# Второй бит поля userAccountControl = «учётная запись отключена» (галочка в оснастке AD).
+_UF_ACCOUNTDISABLE = 2
+
+
+def is_disabled_in_ad(username: str) -> bool:
+    """Отключена ли учётная запись в домене (уволенный сотрудник и т.п.).
+
+    Библиотека mfo-sso поле `userAccountControl` не читает, поэтому спрашиваем каталог
+    сами. Не смогли прочитать (сбой связи, нет прав) — считаем, что НЕ отключена: иначе
+    любая заминка каталога заперла бы всех разом; в журнал уходит предупреждение.
+    """
+    cfg = sso_config()
+    if not cfg.ldap_configured:
+        return False
+    from ldap3 import SUBTREE
+    try:
+        conn = _service_bind(cfg)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("AD: не проверили признак отключения у %s (%s)", username, exc)
+        return False
+    try:
+        conn.search(cfg.ldap_base_dn, f"(sAMAccountName={_escape_ldap(username)})",
+                    search_scope=SUBTREE, attributes=["userAccountControl"])
+        if not conn.entries:
+            return False
+        raw = getattr(conn.entries[0], "userAccountControl", None)
+        return bool(int(str(raw)) & _UF_ACCOUNTDISABLE) if raw else False
+    except Exception as exc:  # noqa: BLE001
+        log.warning("AD: не проверили признак отключения у %s (%s)", username, exc)
+        return False
+    finally:
+        conn.unbind()
+
+
 def apply_ad_fixes(ad: AdUser | None) -> AdUser | None:
-    """Поправки к тому, что отдал каталог: служебный домен почты и исключения по логину.
+    """Поправки к тому, что отдал каталог: отключённые записи, служебный домен почты
+    и исключения по логину.
 
     Одно место на оба пути входа (по паролю и единый вход) — оба идут через
     lookup_ad_user. Роль из исключения ПЕРЕБИВАЕТ роль по группам: генеральный
-    директор состоит в группе IT и по группам стал бы администратором."""
+    директор состоит в группе IT и по группам стал бы администратором.
+
+    Отключённая в домене запись отсюда уходит как «не нашли» (None). При входе по паролю
+    домен и так не пустил бы такого человека, а вот бесшовный переход с корпоративного
+    портала пароль НЕ проверяет — без этой проверки уволенный сотрудник с ещё живой
+    сессией на корпоративном портале продолжал бы заходить к нам."""
     if ad is None:
+        return None
+    if is_disabled_in_ad(ad.username):
+        log.warning("AD: учётная запись %s отключена в домене — вход запрещён", ad.username)
         return None
     from dataclasses import replace
     over = ad_login_overrides().get(normalize_login(ad.username), {})

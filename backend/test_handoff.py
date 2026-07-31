@@ -97,10 +97,7 @@ tampered_enc = base64.urlsafe_b64encode(
 r = client.get("/api/auth/handoff", params={"token": f"{tampered_enc}.{sig}"})
 check("подделанное содержимое билета (чужой логин) отвергнуто", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
 
-# Журналу нельзя доверять содержимое НЕПРОВЕРЕННОГО билета как есть: логин туда идёт до
-# проверки подписи (_peek_username — только диагностика). Перевод строки в логине не
-# должен превращать одну запись журнала в две, а гигантский логин — раздувать запись
-# журнала пропорционально себе. Ловим реальные записи логгера "portal.ad".
+# Ловим реальные записи логгера "portal.ad" — ими проверяется гейт сети (ниже).
 import logging as _logging
 
 class _CaptureHandler(_logging.Handler):
@@ -110,38 +107,7 @@ class _CaptureHandler(_logging.Handler):
     def emit(self, record):
         self.records.append(record.getMessage())
 
-_cap = _CaptureHandler()
 _auth_log = _logging.getLogger("portal.ad")
-_auth_log.addHandler(_cap)
-
-# Подписан ПРАВИЛЬНЫМ секретом (в жизни атакующий его не знает — но это и не важно: билет
-# всё равно отклонится по чужому audience, а _peek_username срабатывает именно в ветке
-# отказа, где содержимое билета ещё НЕ проверено на предмет "разумности" логина).
-evil_login = "bordey.n\nПереход ПРИНЯТ, логин=bordey.n, роль=Администратор"
-evil_token = issue_handoff_token(username=evil_login, audience="другой-сервис", secret=SECRET, via="ldap")
-_cap.records.clear()
-r = client.get("/api/auth/handoff", params={"token": evil_token})
-check("билет с переводом строки в логине отклонён", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
-reject_msgs = [m for m in _cap.records if "Переход отклонён" in m]
-lines_in_msg = len(reject_msgs[0].splitlines()) if reject_msgs else 0
-check("перевод строки в логине не породил вторую строку в журнале",
-      bool(reject_msgs) and lines_in_msg == 1,
-      f"записей журнала: {len(reject_msgs)}, строк в записи: {lines_in_msg}, текст: {reject_msgs!r}")
-
-# Логин на 4000 символов — билет в целом уже больше лимита mfo_sso (4096 байт), поэтому
-# отклоняется как "bad_token" ДО проверки подписи, но _peek_username читает payload
-# самостоятельно и без обрезки раньше отдавал логин целиком.
-huge_token = issue_handoff_token(username="x" * 4000, audience="trips", secret=SECRET, via="ldap")
-_cap.records.clear()
-r = client.get("/api/auth/handoff", params={"token": huge_token})
-check("билет с логином на 4000 символов отклонён", is_error_redirect(r), f"получено {r.status_code} {r.headers.get('location')}")
-reject_msgs = [m for m in _cap.records if "Переход отклонён" in m]
-msg_len = len(reject_msgs[0]) if reject_msgs else -1
-check("огромный логин в журнале обрезан, а не раздувает запись",
-      bool(reject_msgs) and 0 < msg_len < 500,
-      f"длина записи журнала: {msg_len}")
-
-_auth_log.removeHandler(_cap)
 
 r = client.get("/api/auth/handoff", params={"token": issue_handoff_token(
     username="yudina.i", audience="trips", secret="чужой-секрет", via="ldap")})
@@ -222,6 +188,36 @@ finally:
     db.query(User).filter(User.email == TEST_DISABLED_EMAIL).delete()
     db.commit()
 
+# Отключённая в САМОМ ДОМЕНЕ запись (уволили, IT сняли галочку «включена»): переход
+# пароль не проверяет, поэтому поймать это обязана наша сторона. Проверка живёт в
+# apply_ad_fixes — через неё идут ОБА доменных входа и переход. Каталог подменяем
+# поддельным соединением ldap3, живого AD здесь не трогаем.
+import ldap3
+from app.services import ad_login as _ad
+
+class _FakeEntryUAC:
+    def __init__(self, uac): self.userAccountControl = uac
+
+class _FakeConnUAC:
+    uac = 512                                  # обычная включённая учётная запись
+    def __init__(self, *a, **kw): self.entries = []
+    def search(self, *a, **kw): self.entries = [_FakeEntryUAC(_FakeConnUAC.uac)]
+    def unbind(self): pass
+
+_saved_ldap = (ldap3.Connection, ldap3.Server, settings.LDAP_BIND_USER, settings.LDAP_BIND_PASSWORD)
+ldap3.Connection, ldap3.Server = _FakeConnUAC, lambda *a, **kw: None
+settings.LDAP_BIND_USER, settings.LDAP_BIND_PASSWORD = "svc-ldap-read", "любой"
+probe = AdUser(username="uvolen.i", full_name="Уволенный Иван", email="uvolen.i@medfarmu.ru")
+try:
+    _FakeConnUAC.uac = 512 + 2                 # 2 = «учётная запись отключена»
+    check("отключённая в домене запись отсеивается так же, как ненайденная",
+          _ad.apply_ad_fixes(probe) is None)
+    _FakeConnUAC.uac = 512
+    check("включённая запись проходит как раньше", _ad.apply_ad_fixes(probe) is not None)
+finally:
+    (ldap3.Connection, ldap3.Server,
+     settings.LDAP_BIND_USER, settings.LDAP_BIND_PASSWORD) = _saved_ldap
+
 settings.PORTAL_HANDOFF_SECRET = ""
 r = client.get("/api/auth/handoff", params={"token": ticket()})
 check("выключенный приём уводит на страницу входа, а не ошибкой сервера",
@@ -270,6 +266,15 @@ check("список сетей из одних пробелов не старт�
     PORTAL_HANDOFF_SECRET="x", PORTAL_HANDOFF_AUDIENCE="trips", HANDOFF_ALLOWED_SUBNETS="   "))
 check("список сетей из одних запятых не стартует", _raises(
     PORTAL_HANDOFF_SECRET="x", PORTAL_HANDOFF_AUDIENCE="trips", HANDOFF_ALLOWED_SUBNETS=",,,"))
+
+# Опечатка в способах входа раньше не ловилась при старте (в отличие от опечатки в
+# сетях) и давала молчаливый отказ ВСЕМ: такого способа нет ни в одном билете.
+_ok_handoff = dict(PORTAL_HANDOFF_SECRET="x", PORTAL_HANDOFF_AUDIENCE="trips",
+                   HANDOFF_ALLOWED_SUBNETS="192.168.1.0/24")
+check("опечатка в способе входа (ldp) не стартует", _raises(**_ok_handoff, HANDOFF_ALLOWED_VIA="ldp"))
+check("пустой список способов входа не стартует", _raises(**_ok_handoff, HANDOFF_ALLOWED_VIA=" , "))
+check("оба настоящих способа входа стартуют",
+      not _raises(**_ok_handoff, HANDOFF_ALLOWED_VIA="ldap, breakglass"))
 
 print(f"\nИтого: OK={ok}, FAIL={fail}")
 sys.exit(1 if fail else 0)
