@@ -1,7 +1,9 @@
 // Общение с сервером: все запросы идут через этот модуль.
 import axios from 'axios'
 
-export const api = axios.create({ baseURL: '/api' })
+// timeout: сервер может принять соединение и зависнуть — без предела запрос висит вечно,
+// а человек смотрит на «Входим…» без выхода. 15 секунд хватает любому нашему запросу.
+export const api = axios.create({ baseURL: '/api', timeout: 15000 })
 
 // К каждому запросу прикладываем токен (пропуск), если пользователь вошёл
 api.interceptors.request.use((config) => {

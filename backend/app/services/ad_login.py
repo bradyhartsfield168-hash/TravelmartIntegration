@@ -382,7 +382,14 @@ def is_disabled_in_ad(username: str) -> bool:
         if not conn.entries:
             return False
         raw = getattr(conn.entries[0], "userAccountControl", None)
-        return bool(int(str(raw)) & _UF_ACCOUNTDISABLE) if raw else False
+        if not raw:
+            # Каталог ответил, а признака в записи нет: скорее всего сервисной учётке
+            # урезали права на это поле. Молча считать «включена» нельзя — иначе проверка
+            # навсегда станет пустышкой, и никто этого не заметит.
+            log.warning("AD: у записи %s нет поля userAccountControl — проверить права "
+                        "сервисной учётной записи на чтение этого поля", username)
+            return False
+        return bool(int(str(raw)) & _UF_ACCOUNTDISABLE)
     except Exception as exc:  # noqa: BLE001
         log.warning("AD: не проверили признак отключения у %s (%s)", username, exc)
         return False
