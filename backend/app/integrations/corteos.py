@@ -19,9 +19,29 @@ from app.services.booking_fact import BookingFact
 
 log = logging.getLogger("portal.corteos")
 
-# Тип заказа: 2 — ж/д, 3 — отель, 1 — авиа. Взято из их справочника типов заказов.
-RESERVE_TRANSPORT = {1: "авиа", 2: "ж/д"}
-RESERVE_HOTEL = 3
+# Тип заказа (id_ReserveType) — по их справочнику «Идентификаторы типов услуг»
+# (вики Corteos, прочитана 31.07). Всего типов 40; берём только те, что влияют на
+# проверку лимитов, — билет и проживание. Остальные (страховки, трансферы, такси,
+# прочие расходы) в лимиты не входят и намеренно игнорируются.
+RESERVE_TRANSPORT = {
+    1: "авиа",    # Авиабилеты
+    12: "авиа",   # Авиабилеты (групповой заказ)
+    21: "авиа",   # Авиа по деловому проездному
+    30: "авиа",   # Заказ авиабилетов
+    2: "ж/д",     # Ж/д-билеты РЖД
+    5: "ж/д",     # Ж/д-билеты по Европе
+    18: "ж/д",    # Ж/д-билет на целое СВ/купе
+    31: "ж/д",    # Заказ ж/д-билетов
+}
+# Аэроэкспресс (13, 19) сюда НЕ входит намеренно: это проезд до аэропорта, а не сам
+# билет командировки — иначе его стоимость легла бы в сумму, по которой сверяется
+# лимит на билет, и дешёвый билет выглядел бы превышением.
+RESERVE_HOTEL = {
+    3,    # Гостиница
+    20,   # Сервисные апартаменты
+    22,   # Гостиница через агента
+    32,   # Заказ гостиницы
+}
 
 
 @dataclass
@@ -130,7 +150,7 @@ def parse_reservation(xml_text: str) -> ParsedReservation:
                 fact.transport_class = normalize_class(_text(first, "TransportCategoryName"))
                 fact.date_departure = _date(_text(first, "DepartureDate")) or start
                 fact.date_arrival = _date(_text(segments[-1], "ArrivalDate")) or end
-        elif kind == RESERVE_HOTEL:
+        elif kind in RESERVE_HOTEL:
             # сутки — только этого заказа: не переживают между итерациями цикла
             nights = max((end - start).days, 1) if (start and end) else 0
             hotel_city = _text(reserve, "HotelCity")
@@ -208,18 +228,45 @@ def _extract_pdfs(root) -> list[tuple[str, bytes]]:
 # --- Разговор по сети ---------------------------------------------------------
 # Библиотеку SOAP не ставим: запросов всего четыре, а лишняя зависимость на закрытом
 # сервере — лишняя боль при переносе. Тот же подход, что у клиента 1С.
+import time
 import urllib.error
 import urllib.request
-from threading import RLock
+from threading import Lock, RLock
 
 _token: tuple[str, datetime] | None = None   # (значение, до какого времени годен)
 # RLock, а не Lock: сброс кэша при 401 бывает и изнутри get_token, который лок уже держит.
 _token_lock = RLock()
 
+# Партнёр ограничивает частоту: «не следует превышать 1 запрос в 3 секунды», за превышение
+# он БЛОКИРУЕТ выдачу данных по заказам (их документация, раздел «Введение», прочитана
+# 31.07). Пауза стоит здесь, в единственной точке выхода в сеть, — тогда её не обойдёт ни
+# один из методов, включая будущие. Без неё опрос с несколькими изменениями выдаёт десяток
+# запросов подряд и нарывается на блокировку с первого же прохода.
+_RATE_LIMIT_SECONDS = 3.0
+_rate_lock = Lock()
+_last_call = 0.0     # time.monotonic() последнего запроса; monotonic не зависит от часов
+
+
+def _wait_turn() -> None:
+    """Держит паузу между запросами к партнёру. Ждёт молча — вызывающему знать не нужно.
+
+    ponytail: очередь общая на весь процесс, поэтому переход сотрудника (нажал кнопку и
+    ждёт) может простоять до 3 секунд за фоновым опросом. Терпимо: опрос раз в 5 минут,
+    и на живом доступе это станет видно сразу. Если начнёт мешать — разнести на две
+    очереди (человек важнее фона) или притормаживать только опрос.
+    """
+    global _last_call
+    with _rate_lock:
+        wait = _RATE_LIMIT_SECONDS - (time.monotonic() - _last_call)
+        if wait > 0:
+            time.sleep(wait)
+        _last_call = time.monotonic()
+
 
 def _call(url: str, action: str, body: str) -> str | None:
     """Отправляет запрос и возвращает ответ. Ошибка — не исключение наружу, а None:
     сбой у партнёра не должен ронять ни опрос, ни согласование."""
+    _wait_turn()
     request = urllib.request.Request(
         url, data=body.encode("utf-8"),
         headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": action})

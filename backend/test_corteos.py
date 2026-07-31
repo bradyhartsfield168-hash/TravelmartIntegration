@@ -4,6 +4,7 @@
 Запуск: python test_corteos.py"""
 import io, sys
 import threading
+import time
 import urllib.error
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -694,6 +695,58 @@ corteos._call = _orig_call
 settings.CORTEOS_ENABLED = False
 settings.CORTEOS_GROUP_KEY = ""
 settings.CORTEOS_PORTAL_URL = ""
+
+print("\n=== 10. Справочник типов услуг партнёра ===")
+# Их справочник «Идентификаторы типов услуг»: гостиница бывает четырьмя типами, билет —
+# восемью. До 31.07 знали только 1/2/3, поэтому бронь «гостиница через агента» (22) не
+# считалась проживанием вовсе: стоимость мимо лимита, город не подставлялся.
+def _one_reserve(kind: str, extra: str = "") -> str:
+    return f"""<Root><Result><OuterId>7</OuterId><Reserves>
+      <ReservationModelV3>
+        <id_Reserve>1</id_Reserve>
+        <id_ReserveType>{kind}</id_ReserveType>
+        <DateStart>2026-03-01T14:00:00</DateStart>
+        <DateEnd>2026-03-03T12:00:00</DateEnd>
+        <Price>9000</Price>
+        {extra}
+      </ReservationModelV3>
+    </Reserves></Result></Root>"""
+
+for kind, city in ((22, "Гостиница через агента"), (20, "Сервисные апартаменты"),
+                   (32, "Заказ гостиницы")):
+    hotel = _one_reserve(kind, "<Hotel><SelectedHotel><HotelCity>Сочи</HotelCity></SelectedHotel></Hotel>")
+    got = parse_reservation(hotel).fact
+    check(f"{city} ({kind}) считается проживанием",
+          got.accommodation_cost == 4500 and got.destination_city == "Сочи",
+          f"получено {got.accommodation_cost} / {got.destination_city!r}")
+
+for kind, name, expected in ((18, "Ж/д целое купе", "ж/д"), (5, "Ж/д по Европе", "ж/д"),
+                             (31, "Заказ ж/д-билетов", "ж/д"),
+                             (12, "Авиа групповой заказ", "авиа"), (30, "Заказ авиабилетов", "авиа")):
+    got = parse_reservation(_one_reserve(kind)).fact
+    check(f"{name} ({kind}) — билет вида «{expected}»",
+          got.transport_type == expected and got.transport_cost == 9000,
+          f"получено {got.transport_type!r} / {got.transport_cost}")
+
+# Аэроэкспресс — проезд до аэропорта, не билет командировки: его цена не должна попадать
+# в сумму, по которой сверяется лимит на билет.
+aero = parse_reservation(_one_reserve(13)).fact
+check("Аэроэкспресс (13) в стоимость билетов не идёт",
+      aero.transport_cost is None and aero.transport_type is None,
+      f"получено {aero.transport_type!r} / {aero.transport_cost}")
+
+print("\n=== 11. Частота запросов к партнёру ===")
+# Их «Введение»: больше 1 запроса в 3 секунды — блокировка выдачи данных по заказам.
+# Проверяем саму паузу, в сеть не ходим.
+corteos._last_call = 0.0
+started = time.monotonic()
+corteos._wait_turn()          # первый запрос идёт сразу — очередь свободна
+first = time.monotonic() - started
+corteos._wait_turn()          # второй обязан подождать
+second = time.monotonic() - started - first
+check("первый запрос не ждёт", first < 0.5, f"ждал {first:.2f} с")
+check("второй запрос ждёт не меньше 3 секунд", second >= 3.0, f"ждал {second:.2f} с")
+check("пауза не разрастается", second < 4.0, f"ждал {second:.2f} с")
 
 db.close()
 print(f"\nИтого: OK={ok}, FAIL={fail}")
