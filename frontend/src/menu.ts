@@ -10,7 +10,7 @@ export interface MenuItem {
 export function menuItemsFor(role: string | undefined): MenuItem[] {
   const items: MenuItem[] = [
     { key: '/', label: 'Заявки' },
-    { key: '/employees', label: 'Справочник сотрудников' },
+    { key: '/employees', label: 'Справочник' },
   ]
   // Общий журнал показывает чужие заявки и адреса — обходит разграничение
   // видимости, поэтому только администратору.

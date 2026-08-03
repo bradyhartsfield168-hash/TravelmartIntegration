@@ -262,3 +262,37 @@ class HandoffSeen(Base):
 
     jti: Mapped[str] = mapped_column(String(64), primary_key=True)   # нонс из билета
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class LimitRule(Base):
+    """Нормы командировочных расходов по категории сотрудника.
+
+    Строки генерального директора здесь НЕТ намеренно: его командировки не проверяются,
+    проверять нечего. Пустой spb_rail = потолка стоимости ж/д МСК↔СПб нет.
+    """
+    __tablename__ = "limit_rules"
+
+    category: Mapped[str] = mapped_column(String(30), primary_key=True)
+    air_max: Mapped[str] = mapped_column(String(30))          # потолок класса авиабилета
+    rail_max: Mapped[str] = mapped_column(String(30))         # потолок класса ж/д
+    hotel_msk: Mapped[int] = mapped_column(Integer)           # проживание в Москве, ₽/сутки
+    hotel_region: Mapped[int] = mapped_column(Integer)        # проживание в регионах, ₽/сутки
+    spb_rail: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+class Setting(Base):
+    """Простые значения «ключ → значение». Сегодня одно: суточные по РФ.
+
+    Суточные не зависят от категории сотрудника, поэтому в таблице норм им не место.
+    """
+    __tablename__ = "settings"
+
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+PER_DIEM_KEY = "per_diem_rf"   # ключ суточных в таблице settings

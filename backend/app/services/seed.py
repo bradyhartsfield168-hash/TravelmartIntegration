@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import hash_password
-from app.models.models import User, Role
+from app.models.models import User, Role, LimitRule, Setting, PER_DIEM_KEY
+from app.services.limits import DEFAULT_RULES, DEFAULT_PER_DIEM
 
 # Штатные участники процесса (из CLAUDE.md, раздел 9).
 # Цепочка ТЗ v4.0: согласует руководитель отдела сотрудника. Пока нет AD/ручного
@@ -65,3 +66,17 @@ def seed_employees(db: Session) -> None:
         path = os.path.join(base, filename)
         if os.path.exists(path):
             load_from_xlsx(db, path, org)
+
+
+def seed_limits(db: Session) -> None:
+    """Заполняет нормы командировочных расходов и суточные, если их ещё нет.
+
+    Существующие строки НЕ трогаем: иначе каждый перезапуск портала затирал бы
+    правки, сделанные через экран «Справочник → Лимиты».
+    """
+    for category, norms in DEFAULT_RULES.items():
+        if db.get(LimitRule, category) is None:
+            db.add(LimitRule(category=category, **norms))
+    if db.get(Setting, PER_DIEM_KEY) is None:
+        db.add(Setting(key=PER_DIEM_KEY, value=str(DEFAULT_PER_DIEM)))
+    db.commit()

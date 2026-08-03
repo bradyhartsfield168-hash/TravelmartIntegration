@@ -8,7 +8,8 @@ import logging
 
 from app.core.logs import setup_logging
 from app.models.db import Base, engine
-from app.api import auth, requests as requests_api, files as files_api, employees as employees_api, admin as admin_api
+from app.api import (auth, requests as requests_api, files as files_api,
+                     employees as employees_api, admin as admin_api, limits as limits_api)
 
 setup_logging()
 log = logging.getLogger("portal.main")
@@ -53,11 +54,12 @@ with engine.connect() as _conn:
 
 # Заводим штатных пользователей (регистрации в сервисе нет — см. services/seed.py)
 from app.models.db import SessionLocal  # noqa: E402
-from app.services.seed import seed_users, seed_employees  # noqa: E402
+from app.services.seed import seed_users, seed_employees, seed_limits  # noqa: E402
 
 with SessionLocal() as _db:
     seed_users(_db)
     seed_employees(_db)  # справочник сотрудников из выгрузок 1С (если пуст)
+    seed_limits(_db)     # нормы командировочных расходов и суточные (если пусты)
 
 app = FastAPI(
     title="Сервис согласования командировок",
@@ -81,6 +83,7 @@ app.include_router(requests_api.router)
 app.include_router(files_api.router)
 app.include_router(employees_api.router)
 app.include_router(admin_api.router)
+app.include_router(limits_api.router)
 
 
 # --- Фоновое авточтение почты (Путь 1): № командировки + PDF-билеты из писем TravelMart ---

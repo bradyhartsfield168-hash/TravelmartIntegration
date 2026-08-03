@@ -154,3 +154,25 @@ class ActionIn(BaseModel):
 class FactCommentIn(BaseModel):
     """Пояснение сотрудника, почему фактическая бронь превысила лимиты."""
     comment: str
+
+
+# --- Нормы командировочных расходов (вкладка «Справочник → Лимиты») ---
+
+class LimitRuleIn(BaseModel):
+    """Строка норм по категории (то, что пришло с экрана «Лимиты»)."""
+    category: str
+    air_max: str
+    rail_max: str
+    hotel_msk: int = Field(ge=0, le=1_000_000)
+    hotel_region: int = Field(ge=0, le=1_000_000)
+    spb_rail: int | None = Field(default=None, ge=0, le=1_000_000)
+
+
+class LimitsIn(BaseModel):
+    """Вкладка «Лимиты» целиком: кнопка «Сохранить» одна, значит и запрос один.
+
+    Допустимость самих слов классов проверяет эндпоинт: списки живут
+    в services/limits.py, и тянуть сервис в схемы ради этого не надо.
+    """
+    per_diem: int = Field(ge=0, le=100_000)
+    rules: list[LimitRuleIn]

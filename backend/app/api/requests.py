@@ -119,7 +119,7 @@ def limit_preview(data: RequestCreateIn, db: Session = Depends(get_db),
     employee = find_employee(db, preview_name, org)
     category = employee.category if employee else Employee.CAT_STAFF
     result = check_limits(
-        category=category, destination_city=data.destination_city,
+        db, category=category, destination_city=data.destination_city,
         transport_type=data.transport_type, transport_class=data.transport_class,
         transport_cost=data.transport_cost, accommodation_cost=data.accommodation_cost)
     head = resolve_dept_head(db, employee) if employee else None
@@ -189,6 +189,7 @@ def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
 
     # --- Автопроверка лимитов ---
     limit_result = check_limits(
+        db,
         category=category,
         destination_city=data.destination_city,
         transport_type=data.transport_type,

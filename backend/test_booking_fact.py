@@ -109,7 +109,7 @@ from app.services.limits import check_limits
 # тот же отдел, что у «Виноградов Алексей Евгеньевич» (см. test_module3.py). У его
 # категории (staff) лимита по СУММЕ на ж/д МСК↔СПб нет — только по КЛАССУ (не выше
 # «купе»), поэтому превышение вызываем transport_class="СВ". Проверяем это фактом:
-premise = check_limits(category="staff", destination_city="Санкт-Петербург",
+premise = check_limits(db, category="staff", destination_city="Санкт-Петербург",
                        transport_type="ж/д", transport_class="СВ",
                        transport_cost=6000, accommodation_cost=5000)
 check("предпосылка: класс СВ у staff даёт exceeded", premise["overall"] == "exceeded", premise)

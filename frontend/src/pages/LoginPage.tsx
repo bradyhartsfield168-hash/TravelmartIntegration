@@ -1,4 +1,4 @@
-// Страница входа. Регистрации нет: учётные записи заводятся централизованно
+﻿// Страница входа. Регистрации нет: учётные записи заводятся централизованно
 // (в будущем — через Active Directory).
 import { useEffect, useState } from 'react'
 import { App as AntdApp, Alert, Button, Card, Form, Input, Typography } from 'antd'
@@ -63,10 +63,6 @@ export default function LoginPage() {
           </Form.Item>
           <Button type="primary" htmlType="submit" block loading={loading}>Войти</Button>
         </Form>
-        <Typography.Paragraph type="secondary" style={{ marginTop: 16, marginBottom: 0, fontSize: 12 }}>
-          Учётные записи выдаются администратором. Если у вас нет доступа —
-          обратитесь в административный отдел.
-        </Typography.Paragraph>
         {handoffError && (
           <Alert type="error" showIcon style={{ marginTop: 16 }}
             message="Переход с корпоративного портала не сработал"

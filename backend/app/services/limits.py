@@ -13,7 +13,10 @@
 """
 import logging
 
-from app.models.models import Employee
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.models import Employee, LimitRule, Setting, PER_DIEM_KEY
 
 log = logging.getLogger("portal.limits")
 
@@ -37,22 +40,44 @@ def _class_line(item: str, raw: str, rank_table: dict, ceiling: str) -> dict:
 AIR_RANK = {"эконом": 1, "комфорт": 2, "бизнес": 3}
 RAIL_RANK = {"плацкарт": 1, "сидячий": 1, "купе": 2, "св": 3, "люкс": 3}
 
-# Нормы по категориям
-LIMITS = {
-    Employee.CAT_GENDIR: None,  # по факту
+# Нормы «как было в коде» — ими таблица заполняется при первом старте (services/seed.py)
+# и они же служат запасом, если значение в базе испорчено. Генерального директора здесь
+# нет: его командировки не проверяются.
+DEFAULT_RULES = {
     Employee.CAT_MANAGEMENT: {
         "air_max": "эконом", "rail_max": "св",
-        "hotel": {"msk": 10000, "region": 8000}, "spb_rail": 13200,
+        "hotel_msk": 10000, "hotel_region": 8000, "spb_rail": 13200,
     },
     Employee.CAT_LEAD: {
         "air_max": "эконом", "rail_max": "св",
-        "hotel": {"msk": 10000, "region": 8000}, "spb_rail": 11000,
+        "hotel_msk": 10000, "hotel_region": 8000, "spb_rail": 11000,
     },
     Employee.CAT_STAFF: {
         "air_max": "эконом", "rail_max": "купе",
-        "hotel": {"msk": 7600, "region": 6100}, "spb_rail": None,
+        "hotel_msk": 7600, "hotel_region": 6100, "spb_rail": None,
     },
 }
+DEFAULT_PER_DIEM = 700   # суточные по РФ; заграница (2500 ₽) отложена — нет образца билета
+
+
+def load_rules(db: Session) -> dict[str, dict]:
+    """Нормы из базы в том виде, в каком их ждёт check_limits."""
+    rows = db.scalars(select(LimitRule)).all()
+    return {r.category: {"air_max": r.air_max, "rail_max": r.rail_max,
+                         "hotel": {"msk": r.hotel_msk, "region": r.hotel_region},
+                         "spb_rail": r.spb_rail}
+            for r in rows}
+
+
+def per_diem(db: Session) -> int:
+    """Суточные по РФ. Значение хранится строкой — если оно испорчено, берём запас
+    из кода: сорванная генерация «Титула» хуже, чем устаревшая цифра в нём."""
+    row = db.get(Setting, PER_DIEM_KEY)
+    try:
+        return int(row.value) if row else DEFAULT_PER_DIEM
+    except (TypeError, ValueError):
+        log.warning("Суточные в базе испорчены (%r) — взят запас %s", row.value, DEFAULT_PER_DIEM)
+        return DEFAULT_PER_DIEM
 
 MOSCOW_NAMES = {"москва", "moscow", "г. москва", "г москва"}
 SPB_NAMES = {"санкт-петербург", "спб", "санкт петербург", "petersburg", "saint petersburg", "с-пб"}
@@ -70,7 +95,7 @@ def is_spb(city: str) -> bool:
     return _norm_city(city) in SPB_NAMES
 
 
-def check_limits(*, category: str, destination_city: str,
+def check_limits(db: Session, *, category: str, destination_city: str,
                  origin_city: str = "Москва",
                  transport_type: str | None = None,
                  transport_class: str | None = None,
@@ -89,12 +114,24 @@ def check_limits(*, category: str, destination_city: str,
         "lines": [],
     }
 
-    norms = LIMITS.get(category)
-    if norms is None:  # ген. директор — не проверяется
+    if category == Employee.CAT_GENDIR:   # ген. директор — не проверяется
         result["overall"] = "not_checked"
         result["lines"].append({
             "item": "Проверка лимитов", "value": "—", "limit": "по факту",
             "status": "ok", "note": "Командировки генерального директора не проверяются."})
+        return result
+
+    norms = load_rules(db).get(category)
+    if norms is None:
+        # Пропавшая строка норм — это НЕ «лимитов нет». Раньше и директор, и незнакомая
+        # категория давали один ответ «не проверяется», то есть опечатка молча снимала
+        # проверку. Теперь отдаём проверку человеку.
+        log.warning("В справочнике нет норм для категории %r — проверка отдана человеку", category)
+        result["overall"] = "insufficient"
+        result["lines"].append({
+            "item": "Проверка лимитов", "value": "—", "limit": "—", "status": "unknown",
+            "note": f"В справочнике нет норм для категории «{result['category_title']}» — "
+                    "проверьте вручную и сообщите администратору портала."})
         return result
 
     dest_msk = is_moscow(destination_city)
@@ -155,8 +192,9 @@ def check_limits(*, category: str, destination_city: str,
                       "note": "" if ok else "Стоимость проживания выше лимита."})
         statuses.append("ok" if ok else "exceeded")
 
-    # --- 3. Суточные (фиксированы, справочно) ---
-    lines.append({"item": "Суточные", "value": "700 ₽", "limit": "700 ₽",
+    # --- 3. Суточные (справочно; норма из справочника, одна на всех) ---
+    allowance = per_diem(db)
+    lines.append({"item": "Суточные", "value": f"{allowance} ₽", "limit": f"{allowance} ₽",
                   "status": "ok", "note": "Фиксированная норма (РФ)."})
 
     if "exceeded" in statuses:
@@ -174,3 +212,21 @@ OVERALL_TITLES = {
     "insufficient": "Недостаточно данных — проверьте вручную",
     "not_checked": "Не проверяется",
 }
+
+
+def can_edit_limits(user) -> bool:
+    """Кто вправе менять нормы: генеральный директор, администратор портала и те,
+    кого владелец назвал в настройке LIMITS_EDITORS (сегодня — административный отдел).
+
+    Проверка живёт на сервере. Признак, который эндпоинт отдаёт браузеру, — удобство,
+    чтобы не рисовать активные поля зря, а не защита.
+    """
+    from app.core.config import settings, split_list
+    from app.models.models import Role
+
+    if user is None:
+        return False
+    if user.role in (Role.DIRECTOR, Role.ADMIN):
+        return True
+    allowed = {e.lower() for e in split_list(settings.LIMITS_EDITORS)}
+    return (user.email or "").strip().lower() in allowed
