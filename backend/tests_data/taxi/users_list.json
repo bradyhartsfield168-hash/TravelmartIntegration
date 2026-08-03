@@ -1,0 +1,11 @@
+{
+  "items": [
+    {"id": "u-100", "fullname": "Антипов Степан Александрович",
+     "phone": "+79110343481", "email": "antipov@medfarmu.ru",
+     "is_active": true, "is_deleted": false},
+    {"id": "u-777", "fullname": "Морозова Ульяна Сергеевна",
+     "phone": "+79110000001", "email": "morozova@medfarmu.ru",
+     "is_active": true, "is_deleted": false}
+  ],
+  "cursor": null
+}

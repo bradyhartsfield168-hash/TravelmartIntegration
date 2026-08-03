@@ -1,0 +1,37 @@
+{
+  "orders": [
+    {
+      "id": "d1f4a1b2c3d4e5f60718293a4b5c6d7e",
+      "user_id": "u-100",
+      "class": "econom",
+      "status": "complete",
+      "due_date": "2026-09-10T07:30:00+03:00",
+      "finished_date": "2026-09-10T08:05:00+03:00",
+      "cost": 540.0,
+      "cost_with_vat": 648.0,
+      "source": {"fullname": "Москва, Ленинградский вокзал", "geopoint": [37.6549, 55.7767]},
+      "destination": {"fullname": "Москва, улица Тверская, 1", "geopoint": [37.6117, 55.7580]}
+    },
+    {
+      "id": "aa11bb22cc33dd44ee55ff6677889900",
+      "user_id": "u-100",
+      "class": "comfort",
+      "status": "driving",
+      "due_date": "2026-09-12T19:10:00+03:00",
+      "source": {"fullname": "Казань, улица Баумана, 3", "geopoint": [49.1221, 55.7887]},
+      "destination": {"fullname": "Казань, аэропорт", "geopoint": [49.2786, 55.6062]}
+    },
+    {
+      "id": "99887766554433221100aabbccddeeff",
+      "user_id": "u-777",
+      "class": "econom",
+      "status": "complete",
+      "due_date": "2026-09-11T12:00:00+03:00",
+      "finished_date": "2026-09-11T12:25:00+03:00",
+      "cost": 310.0,
+      "cost_with_vat": 372.0,
+      "source": {"fullname": "Москва, улица Правды, 8", "geopoint": [37.5828, 55.7869]},
+      "destination": {"fullname": "Москва, Павелецкий вокзал", "geopoint": [37.6389, 55.7297]}
+    }
+  ]
+}

@@ -145,6 +145,16 @@ class Settings(BaseSettings):
     # и выдав её, например, Кабановой, мы отняли бы у неё право согласовывать за свой отдел.
     LIMITS_EDITORS: str = ""
 
+    # --- Корпоративное такси (Яндекс Такси Бизнес) ---
+    # Портал НЕ заказывает машину: он открывает сотруднику корпоративную оплату на срок
+    # командировки, заказ тот делает в приложении Яндекс Go.
+    TAXI_ENABLED: bool = False
+    TAXI_TOKEN: str = ""                 # OAuth-токен кабинета — только в .env
+    TAXI_CLIENT_ID: str = ""             # нужен, если у учётки несколько кабинетов; пусто = не слать
+    TAXI_BASE_URL: str = "https://b2b-api.go.yandex.ru/integration/2.0"
+    TAXI_TIMEOUT: int = 30
+    TAXI_POLL_SECONDS: int = 900         # как часто читать поездки (они не горят)
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 
