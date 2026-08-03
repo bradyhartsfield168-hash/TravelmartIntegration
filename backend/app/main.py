@@ -50,6 +50,11 @@ with engine.connect() as _conn:
     # Уникальность № командировки с сайта (NULL разрешён многократно — частичный индекс).
     # Если в текущей базе уже есть дубли — индекс не создастся (ошибку глотаем),
     # останется прикладная проверка в create_request.
+    # Класс машины корпоративного такси — в нормах (03.08.2026)
+    # Намеренно БЕЗ значения по умолчанию: пусто означает «ещё не задавали», и заполнение
+    # при старте (seed_limits) проставит нужное каждой категории. С DEFAULT 'econom' все
+    # категории молча получили бы эконом, включая руководство.
+    _safe_exec(_conn, "ALTER TABLE limit_rules ADD COLUMN taxi_classes VARCHAR(200)")
     _safe_exec(_conn, "CREATE UNIQUE INDEX IF NOT EXISTS ux_requests_external_id "
                       "ON requests(external_id) WHERE external_id IS NOT NULL")
 

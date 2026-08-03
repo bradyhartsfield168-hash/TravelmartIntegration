@@ -281,6 +281,9 @@ class LimitRule(Base):
     hotel_msk: Mapped[int] = mapped_column(Integer)           # проживание в Москве, ₽/сутки
     hotel_region: Mapped[int] = mapped_column(Integer)        # проживание в регионах, ₽/сутки
     spb_rail: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Разрешённые классы машин корпоративного такси, через запятую (коды Яндекса).
+    # Пустая строка = ограничения нет; NULL = значение ещё не задавали (заполнит seed_limits).
+    taxi_classes: Mapped[str | None] = mapped_column(String(200), nullable=True)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     updated_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
 

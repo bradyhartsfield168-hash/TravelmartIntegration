@@ -52,5 +52,30 @@ settings.TAXI_ENABLED = False
 check("поиск по телефону возвращает «ничего»", taxi_yandex.find_user_by_phone("+79110343481") is None)
 check("список поездок пуст", taxi_yandex.list_rides(None, None) == [])
 
+print("\n--- 5. Класс машины по категории сотрудника ---")
+from app.models.db import SessionLocal
+from app.models.models import Employee, LimitRule
+from app.services.limits import taxi_classes_for
+
+db = SessionLocal()
+check("у рядового сотрудника — эконом",
+      taxi_classes_for(db, Employee.CAT_STAFF) == ["econom"],
+      str(taxi_classes_for(db, Employee.CAT_STAFF)))
+check("у руководства — несколько классов",
+      len(taxi_classes_for(db, Employee.CAT_MANAGEMENT)) >= 2,
+      str(taxi_classes_for(db, Employee.CAT_MANAGEMENT)))
+check("у генерального директора ограничения нет",
+      taxi_classes_for(db, Employee.CAT_GENDIR) == [],
+      str(taxi_classes_for(db, Employee.CAT_GENDIR)))
+
+# Пропавшая строка норм не должна открывать бизнес-класс
+staff = db.get(LimitRule, Employee.CAT_STAFF)
+db.delete(staff); db.commit()
+check("нет строки норм → самый строгий класс, а не «без ограничения»",
+      taxi_classes_for(db, Employee.CAT_STAFF) == ["econom"],
+      str(taxi_classes_for(db, Employee.CAT_STAFF)))
+from app.services.seed import seed_limits
+seed_limits(db)
+
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)

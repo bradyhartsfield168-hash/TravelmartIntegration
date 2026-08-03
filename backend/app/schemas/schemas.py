@@ -166,6 +166,7 @@ class LimitRuleIn(BaseModel):
     hotel_msk: int = Field(ge=0, le=1_000_000)
     hotel_region: int = Field(ge=0, le=1_000_000)
     spb_rail: int | None = Field(default=None, ge=0, le=1_000_000)
+    taxi_classes: str = ""      # коды классов через запятую; пусто = без ограничения
 
 
 class LimitsIn(BaseModel):

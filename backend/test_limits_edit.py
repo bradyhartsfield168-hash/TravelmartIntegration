@@ -156,7 +156,7 @@ def _payload(**over):
         r = db.get(LimitRule, cat)
         rules.append(LimitRuleIn(category=cat, air_max=r.air_max, rail_max=r.rail_max,
                                  hotel_msk=r.hotel_msk, hotel_region=r.hotel_region,
-                                 spb_rail=r.spb_rail))
+                                 spb_rail=r.spb_rail, taxi_classes=r.taxi_classes or ""))
     data = LimitsIn(per_diem=700, rules=rules)
     for key, value in over.items():
         if key == "per_diem": data.per_diem = value

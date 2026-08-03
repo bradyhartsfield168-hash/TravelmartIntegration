@@ -13,6 +13,7 @@ interface Rule {
   hotel_msk: number | null
   hotel_region: number | null
   spb_rail: number | null
+  taxi_classes: string | null
 }
 
 interface LimitsView {
@@ -22,6 +23,7 @@ interface LimitsView {
   updated_by: string | null
   air_classes: string[]
   rail_classes: string[]
+  taxi_classes_all: { code: string; title: string }[]
   rules: Rule[]
 }
 
@@ -59,6 +61,7 @@ export default function LimitsTab() {
       rules: rules.filter((r) => r.checked).map((r) => ({
         category: r.category, air_max: r.air_max, rail_max: r.rail_max,
         hotel_msk: r.hotel_msk, hotel_region: r.hotel_region, spb_rail: r.spb_rail,
+        taxi_classes: r.taxi_classes || '',
       })),
     })
       .then(({ data }) => {
@@ -98,6 +101,16 @@ export default function LimitsTab() {
       render: (_: unknown, r: Rule) => money(r, 'hotel_region') },
     { title: 'Потолок ж/д Москва↔Петербург, ₽', width: 190,
       render: (_: unknown, r: Rule) => money(r, 'spb_rail') },
+    { title: 'Класс такси', width: 230,
+      render: (_: unknown, r: Rule) => !r.checked
+        ? <Typography.Text type="secondary">без ограничения</Typography.Text>
+        : (
+          <Select mode="multiple" style={{ minWidth: 210 }} disabled={!editable}
+            placeholder="без ограничения"
+            value={(r.taxi_classes || '').split(',').filter(Boolean)}
+            options={view.taxi_classes_all.map((c) => ({ value: c.code, label: c.title }))}
+            onChange={(v: string[]) => set(r.category, 'taxi_classes', v.join(','))} />
+        ) },
   ]
 
   return (
