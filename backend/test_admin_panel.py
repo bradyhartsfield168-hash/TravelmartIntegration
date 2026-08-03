@@ -76,5 +76,44 @@ check("выключатель приводится к «true»/«false»",
       appsettings.validate("EMAIL_ENABLED", "да") == "true"
       and appsettings.validate("EMAIL_ENABLED", "нет") == "false")
 
+print("\n--- 3. Переключатель из базы реально влияет на поведение ---")
+from app.models.models import Notification
+from app.services.notify import plan_email, link_to_request
+from app.services.limits import can_edit_limits
+
+put("EMAIL_ENABLED", "false")
+plan_email(db, None, "someone@medfarmu.ru", "Проверка выключателя", "тело письма")
+db.commit()
+last = db.query(Notification).order_by(Notification.id.desc()).first()
+check("при выключенной рассылке письмо только записано в журнал",
+      "выключена" in (last.send_status or ""), extra=last.send_status)
+db.delete(last); db.commit()
+drop("EMAIL_ENABLED")
+
+put("NOTIFY_TEST_REDIRECT", "test.box@medfarmu.ru")
+put("EMAIL_ENABLED", "false")
+plan_email(db, None, "real.person@medfarmu.ru", "Проверка перенаправителя", "тело письма")
+db.commit()
+last = db.query(Notification).order_by(Notification.id.desc()).first()
+check("тестовый перенаправитель из базы подхвачен",
+      "test.box@medfarmu.ru" in last.to_email and "real.person@medfarmu.ru" in last.to_email,
+      extra=last.to_email)
+db.delete(last); db.commit()
+drop("NOTIFY_TEST_REDIRECT"); drop("EMAIL_ENABLED")
+
+put("APP_BASE_URL", "http://portal.mfo.local")
+check("ссылка в письме строится по адресу из базы",
+      link_to_request(db, 42) == "http://portal.mfo.local/requests/42",
+      extra=link_to_request(db, 42))
+drop("APP_BASE_URL")
+
+hr_user = db.query(User).filter(User.email == "hr@medfarmu.ru").first()
+drop("LIMITS_EDITORS")
+check("HR без списка лимиты не правит", can_edit_limits(db, hr_user) is False)
+put("LIMITS_EDITORS", "hr@medfarmu.ru")
+check("почта из списка в базе даёт право правки", can_edit_limits(db, hr_user) is True)
+drop("LIMITS_EDITORS")
+check("список убрали — право пропало", can_edit_limits(db, hr_user) is False)
+
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)

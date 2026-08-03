@@ -214,19 +214,23 @@ OVERALL_TITLES = {
 }
 
 
-def can_edit_limits(user) -> bool:
+def can_edit_limits(db: Session, user) -> bool:
     """Кто вправе менять нормы: генеральный директор, администратор портала и те,
     кого владелец назвал в настройке LIMITS_EDITORS (сегодня — административный отдел).
+
+    Сессия базы нужна потому, что список правщиков переехал на экран
+    «Администрирование → Настройки» и живёт в базе поверх .env.
 
     Проверка живёт на сервере. Признак, который эндпоинт отдаёт браузеру, — удобство,
     чтобы не рисовать активные поля зря, а не защита.
     """
-    from app.core.config import settings, split_list
+    from app.core.config import split_list
     from app.models.models import Role
+    from app.services import appsettings
 
     if user is None:
         return False
     if user.role in (Role.DIRECTOR, Role.ADMIN):
         return True
-    allowed = {e.lower() for e in split_list(settings.LIMITS_EDITORS)}
+    allowed = {e.lower() for e in split_list(appsettings.get_str(db, "LIMITS_EDITORS"))}
     return (user.email or "").strip().lower() in allowed
