@@ -49,12 +49,25 @@ EDITABLE = [
 BY_KEY = {f.key: f for f in EDITABLE}
 
 
+def env_value(key: str) -> str:
+    """Значение настройки, как оно записано в .env, в том же виде, что и в базе.
+
+    Булевы настройки в базе всегда хранятся строкой «true»/«false» (см. validate
+    ниже) — bool(True) в Python выглядит как «True», и сравнение «что было» с
+    «что в файле» на экране и в журнале расходилось бы только регистром буквы.
+    """
+    raw = getattr(settings, key, "")
+    if isinstance(raw, bool):
+        return "true" if raw else "false"
+    return str(raw or "")
+
+
 def get_str(db: Session, key: str) -> str:
     """Строковое значение настройки: из базы, иначе из .env."""
     row = db.get(Setting, key)
     if row is not None:
         return row.value
-    return str(getattr(settings, key, "") or "")
+    return env_value(key)
 
 
 def get_bool(db: Session, key: str) -> bool:

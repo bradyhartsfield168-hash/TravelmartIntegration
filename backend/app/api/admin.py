@@ -27,7 +27,7 @@ router = APIRouter(prefix="/api/admin", tags=["Администрировани�
 def _require_admin(user: User) -> None:
     if user.role != Role.ADMIN:
         raise HTTPException(status.HTTP_403_FORBIDDEN,
-                            "Общий журнал доступен только администратору портала.")
+                            "Раздел «Администрирование» доступен только администратору портала.")
 
 
 @router.get("/audit")
@@ -130,6 +130,9 @@ READONLY_FLAGS = [
     ("ONEC_ENABLED", "Создание командировки в 1С:ЗУП", "Меняется в файле .env."),
     ("MAIL_IMAP_ENABLED", "Чтение почты (билеты)",
      "Меняется в файле .env: фоновое чтение запускается при старте портала."),
+    ("PORTAL_HANDOFF_SECRET", "Переход с корпоративного портала",
+     "Меняется в файле .env вместе с PORTAL_HANDOFF_AUDIENCE — портал не стартует, "
+     "если задано только одно."),
     ("CORTEOS_ENABLED", "Обмен с Демлинком",
      "Меняется в файле .env: фоновый опрос запускается при старте портала."),
     ("BACKUP_ENABLED", "Резервное копирование базы",
@@ -152,7 +155,7 @@ def get_settings(db: Session = Depends(get_db),
             # from_env=True — значение берётся из файла, строки в базе нет. На экране это
             # подписано «из файла», а кнопка «Сбросить» для такой настройки не нужна.
             "from_env": row is None,
-            "env_value": str(getattr(cfg, field.key, "") or ""),
+            "env_value": appsettings.env_value(field.key),
             "updated_at": row.updated_at if row else None,
             "updated_by": row.updated_by if row else None,
         })
@@ -202,7 +205,7 @@ def save_settings(data: SettingsIn, db: Session = Depends(get_db),
             if row is None:
                 continue
             db.delete(row)
-            became = str(getattr(cfg, key, "") or "")
+            became = appsettings.env_value(key)
             if was != became:
                 changes.append(f"{title}: {was or 'пусто'} → {became or 'пусто'} (из файла)")
             continue
