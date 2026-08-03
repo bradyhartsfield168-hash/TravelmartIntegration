@@ -118,3 +118,22 @@ def create_trip_in_1c(req, employee=None) -> dict:
         log.warning("1С: сбой создания командировки: %s", exc)
         return {"ok": False, "error": str(exc),
                 "status": f"Нет связи с 1С: {exc.__class__.__name__}"}
+
+
+def ping_1c() -> dict:
+    """Жива ли связь с 1С:ЗУП. Возвращает {ok, detail}, никогда не бросает исключение.
+
+    Дёргаем служебную операцию diag расширения: она ничего не создаёт и не меняет,
+    только отвечает. Проверка вызывается ТОЛЬКО по кнопке — открытие экрана состояния
+    не должно ждать чужой сервер.
+    """
+    if not settings.ONEC_ENABLED:
+        return {"ok": False,
+                "detail": "1С не подключена (ONEC_ENABLED=false в файле .env)."}
+    try:
+        answer = _post({"op": "diag"})
+    except Exception as exc:  # noqa: BLE001 — сеть, таймаут, отказ авторизации
+        log.warning("Проверка связи с 1С не удалась: %s", exc)
+        return {"ok": False, "detail": f"1С не отвечает: {exc.__class__.__name__}: {exc}"}
+    return {"ok": True, "detail": f"1С отвечает: {settings.ONEC_BASE_URL}",
+            "answer": answer}

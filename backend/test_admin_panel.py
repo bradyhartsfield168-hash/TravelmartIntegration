@@ -279,5 +279,47 @@ finally:
     restore("TITUL_EMAIL", titul_email_before)
     restore("EMAIL_ENABLED", email_enabled_before)
 
+print("\n--- 7. Состояние системы ---")
+from app.api.admin import health, check_1c
+from app.models.models import Request, Stage
+
+state = health(db, admin_user)
+check("состояние почты отдано", "enabled" in state["email"] and "last_day_total" in state["email"])
+check("выключатели интеграций отданы списком",
+      {i["key"] for i in state["integrations"]} >= {"onec", "ad", "corteos", "mail_imap"},
+      extra=str([i["key"] for i in state["integrations"]]))
+check("возраст резервной копии есть в ответе (пусть и пустой)", "age_hours" in state["backup"])
+
+stage_counts = {s["stage"]: s["count"] for s in state["stages"]}
+real = db.query(Request).filter(Request.stage == Stage.DIRECTOR_REVIEW).count()
+check("заявки по этапам посчитаны верно",
+      stage_counts.get(Stage.DIRECTOR_REVIEW, 0) == real,
+      extra=f"{stage_counts.get(Stage.DIRECTOR_REVIEW, 0)} vs {real}")
+
+# EMAIL_ENABLED ниже временно перезаписывается — запоминаем, что было в базе ДО блока
+# (тот же приём, что в блоках 5 и 6), и гарантированно возвращаем в finally.
+email_enabled_before_7 = snapshot("EMAIL_ENABLED")
+try:
+    put("EMAIL_ENABLED", "true")
+    check("состояние показывает выключатель из базы, а не из файла",
+          health(db, admin_user)["email"]["enabled"] is True)
+finally:
+    restore("EMAIL_ENABLED", email_enabled_before_7)
+
+check("не администратору состояние не отдаётся", fails(lambda: health(db, hr_user), 403))
+
+# Проверка связи с 1С. Выключатель гасим НАСИЛЬНО на время проверки: в рабочем .env
+# стоит ONEC_ENABLED=true и адрес БОЕВОЙ базы зарплаты — тест не имеет права туда
+# ходить (в CLAUDE.md прямой запрет гонять зонды по боевой базе).
+was_onec = cfg.ONEC_ENABLED
+cfg.ONEC_ENABLED = False
+try:
+    res = check_1c(admin_user)
+    check("при выключенной 1С проверка честно говорит это, а не падает",
+          res["ok"] is False and "1С" in res["detail"], extra=str(res))
+    check("не администратор связь с 1С не проверяет", fails(lambda: check_1c(hr_user), 403))
+finally:
+    cfg.ONEC_ENABLED = was_onec
+
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)
