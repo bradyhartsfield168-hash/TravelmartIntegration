@@ -76,7 +76,14 @@ except HTTPException as e:
     check("руководитель за чужого — 422", e.status_code == 422, e.status_code)
 
 # уборка
+# Уборка. Записи файлов удаляем обязательно: заявка, созданная директором, теперь
+# проходит согласование целиком и формирует «Титул», а SQLite выдаёт номера удалённых
+# заявок заново — брошенная запись прицепилась бы к чужой заявке следующего теста.
+from pathlib import Path as _P
+from app.models.models import FileRecord as _FR
 for _id in created:
+    for _f in db.query(_FR).filter(_FR.request_id == _id).all():
+        _P(_f.path).unlink(missing_ok=True); db.delete(_f)
     r = db.get(Request, _id)
     if r:
         for dec in r.decisions: db.delete(dec)

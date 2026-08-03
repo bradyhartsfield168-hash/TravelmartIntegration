@@ -1,4 +1,6 @@
 """Заявки: создание (ручной ввод), список, карточка, действия («кнопки»)."""
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
@@ -214,6 +216,17 @@ def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
 
     start_stage = Stage.DEPT_HEAD_REVIEW if head else Stage.DIRECTOR_REVIEW
 
+    # Этапы, которые не нужны: их согласующий сам создал эту заявку (правило —
+    # в services/workflow.py, одно место на весь портал).
+    from app.services.workflow import stages_to_skip, SKIP_REASONS
+    skip = stages_to_skip(user, dept_head_name)
+    skip_reason = SKIP_REASONS.get(user.role) if skip else None
+    # Директор пропускает и этап руководителя — заявка стартует сразу с его этапа.
+    skipped_head_stage = (bool(skip) and start_stage == Stage.DEPT_HEAD_REVIEW
+                          and Stage.DIRECTOR_REVIEW in skip)
+    if skipped_head_stage:
+        start_stage = Stage.DIRECTOR_REVIEW
+
     req = Request(
         **data.model_dump(exclude={"over_limit_comment", "employee_name", "employee_email"}),
         employee_name=traveler_name, employee_email=traveler_email,
@@ -225,7 +238,18 @@ def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
     db.add(req)
     db.flush()
 
-    if head:
+    if skipped_head_stage:
+        # Пропущенный этап отмечаем решением, а не пустотой: иначе в «Ходе согласования»
+        # будет дыра, и через полгода не понять, кто взял ответственность.
+        db.add(Decision(request_id=req.id, stage=Stage.DEPT_HEAD_REVIEW, user_id=user.id,
+                        user_name=user.full_name, decision=Decision.APPROVED,
+                        comment=skip_reason))
+
+    if skip:
+        # Письмо «требуется ваше согласование» не шлём: звать человека, который только
+        # что сам создал заявку, незачем. Нужные письма отправит машина состояний ниже.
+        pass
+    elif head:
         who = f" ({dept_head_name})" if dept_head_name else ""
         notify_stage(db, req, "dept_head",
                      f"Новая заявка №{req.id}: требуется согласование руководителя отдела",
@@ -243,6 +267,19 @@ def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
                f"{req.employee_name} → {req.destination_city}; "
                f"лимиты: {limit_result.get('overall')}; "
                f"руководитель: {dept_head_name or 'не определён'}", req.id, user)
+
+    if skip:
+        # Выполняем за создателя то же действие, которое он нажал бы руками. Идём через
+        # машину состояний — иначе появился бы второй путь провести заявку мимо правил.
+        try:
+            perform_action(db, req, user, "approve", skip_reason, None)
+        except Exception as exc:  # noqa: BLE001 — автоматика не должна терять заявку
+            logging.getLogger("portal.requests").exception(
+                "Автосогласование заявки %s создателем не выполнено", req.id)
+            log_action(db, "Автосогласование не выполнено",
+                       f"{type(exc).__name__}: {exc}. Заявку нужно согласовать вручную.",
+                       req.id, user)
+
     db.commit()
     db.refresh(req)
     return _request_out(req)

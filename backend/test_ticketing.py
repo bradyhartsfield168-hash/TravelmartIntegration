@@ -52,7 +52,7 @@ data = RequestCreateIn(
     date_start=d1, date_end=d2, purpose="Решение рабочих вопросов",
     trip_composition="билеты и отель", transport_type="ж/д",
     transport_class="купе", accommodation_cost=5000)
-out = create_request(data, db, director)
+out = create_request(data, db, hr)
 rid = out["id"]
 out = do_action(rid, ActionIn(action="approve", expected_stage=Stage.DEPT_HEAD_REVIEW),
                 db, dept_head_user)
@@ -92,7 +92,7 @@ data2 = RequestCreateIn(
     destination_city="Казань", destination_country="Россия",
     date_start=d1, date_end=d2, purpose="Решение рабочих вопросов",
     trip_composition="только билеты", transport_type="ж/д", transport_class="купе")
-out2 = create_request(data2, db, director)
+out2 = create_request(data2, db, hr)
 rid2 = out2["id"]
 if out2["stage"] == Stage.DEPT_HEAD_REVIEW:
     do_action(rid2, ActionIn(action="approve", expected_stage=Stage.DEPT_HEAD_REVIEW), db, dept_head_user)
