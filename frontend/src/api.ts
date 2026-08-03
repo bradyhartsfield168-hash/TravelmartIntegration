@@ -122,6 +122,14 @@ export interface RequestItem {
   booking_fact: BookingFact | null
   fact_over_limit_comment: string | null
   needs_fact_explanation: boolean
+  // Корпоративное такси: портал открывает доступ, заказ сотрудник делает в приложении
+  taxi_wanted?: boolean
+  taxi_status?: string
+  taxi_error?: string | null
+  taxi_orders?: {
+    order_id: string; started_at: string | null; source: string; destination: string
+    tariff: string; status: string; cost: number | null
+  }[] | null
   created_at: string
   updated_at: string
 }

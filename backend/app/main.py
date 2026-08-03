@@ -45,11 +45,20 @@ with engine.connect() as _conn:
         "transport_cost FLOAT", "accommodation_cost FLOAT", "over_limit_comment TEXT",
         "limit_result JSON",
         "booking_fact JSON", "fact_over_limit_comment TEXT",
+        # Корпоративное такси (03.08.2026)
+        "taxi_wanted BOOLEAN DEFAULT 0", "taxi_user_id VARCHAR(64)",
+        "taxi_limit_id VARCHAR(64)", "taxi_status VARCHAR(30) DEFAULT 'не требуется'",
+        "taxi_error TEXT", "taxi_orders JSON",
     ):
         _safe_exec(_conn, f"ALTER TABLE requests ADD COLUMN {_col}")
     # Уникальность № командировки с сайта (NULL разрешён многократно — частичный индекс).
     # Если в текущей базе уже есть дубли — индекс не создастся (ошибку глотаем),
     # останется прикладная проверка в create_request.
+    # Класс машины корпоративного такси — в нормах (03.08.2026)
+    # Намеренно БЕЗ значения по умолчанию: пусто означает «ещё не задавали», и заполнение
+    # при старте (seed_limits) проставит нужное каждой категории. С DEFAULT 'econom' все
+    # категории молча получили бы эконом, включая руководство.
+    _safe_exec(_conn, "ALTER TABLE limit_rules ADD COLUMN taxi_classes VARCHAR(200)")
     _safe_exec(_conn, "CREATE UNIQUE INDEX IF NOT EXISTS ux_requests_external_id "
                       "ON requests(external_id) WHERE external_id IS NOT NULL")
 
@@ -132,6 +141,28 @@ def _start_corteos_poller():
             time.sleep(max(60, _s.CORTEOS_POLL_SECONDS))
 
     threading.Thread(target=_loop, daemon=True, name="corteos-poller").start()
+
+
+# --- Фоновое чтение поездок на такси ---
+# Включается только при TAXI_ENABLED=true. Поток-демон: его сбой не роняет портал.
+@app.on_event("startup")
+def _start_taxi_poller():
+    from app.core.config import settings as _s
+    if not _s.TAXI_ENABLED:
+        return
+    import threading, time
+
+    def _loop():
+        from app.services.taxi_rides import poll_and_store
+        while True:
+            time.sleep(max(60, _s.TAXI_POLL_SECONDS))
+            try:
+                with SessionLocal() as db:
+                    poll_and_store(db)
+            except Exception:
+                log.exception("Опрос поездок на такси не удался")  # сервер не роняем
+
+    threading.Thread(target=_loop, daemon=True, name="taxi-poller").start()
 
 
 @app.get("/api/health")

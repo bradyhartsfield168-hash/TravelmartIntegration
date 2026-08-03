@@ -75,8 +75,14 @@ def seed_limits(db: Session) -> None:
     правки, сделанные через экран «Справочник → Лимиты».
     """
     for category, norms in DEFAULT_RULES.items():
-        if db.get(LimitRule, category) is None:
+        row = db.get(LimitRule, category)
+        if row is None:
             db.add(LimitRule(category=category, **norms))
+        elif row.taxi_classes is None:
+            # Колонка классов такси появилась позже остальных норм (03.08.2026): у строк,
+            # заведённых до неё, значение пустое. Заполняем ОДИН раз — дальше правки
+            # владельца не трогаем (пустая строка «без ограничения» уже не None).
+            row.taxi_classes = norms["taxi_classes"]
     if db.get(Setting, PER_DIEM_KEY) is None:
         db.add(Setting(key=PER_DIEM_KEY, value=str(DEFAULT_PER_DIEM)))
     db.commit()

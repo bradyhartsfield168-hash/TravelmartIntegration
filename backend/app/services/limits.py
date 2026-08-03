@@ -47,14 +47,17 @@ DEFAULT_RULES = {
     Employee.CAT_MANAGEMENT: {
         "air_max": "эконом", "rail_max": "св",
         "hotel_msk": 10000, "hotel_region": 8000, "spb_rail": 13200,
+        "taxi_classes": "econom,comfort,comfortplus",
     },
     Employee.CAT_LEAD: {
         "air_max": "эконом", "rail_max": "св",
         "hotel_msk": 10000, "hotel_region": 8000, "spb_rail": 11000,
+        "taxi_classes": "econom,comfort",
     },
     Employee.CAT_STAFF: {
         "air_max": "эконом", "rail_max": "купе",
         "hotel_msk": 7600, "hotel_region": 6100, "spb_rail": None,
+        "taxi_classes": "econom",
     },
 }
 DEFAULT_PER_DIEM = 700   # суточные по РФ; заграница (2500 ₽) отложена — нет образца билета
@@ -65,8 +68,25 @@ def load_rules(db: Session) -> dict[str, dict]:
     rows = db.scalars(select(LimitRule)).all()
     return {r.category: {"air_max": r.air_max, "rail_max": r.rail_max,
                          "hotel": {"msk": r.hotel_msk, "region": r.hotel_region},
-                         "spb_rail": r.spb_rail}
+                         "spb_rail": r.spb_rail, "taxi_classes": r.taxi_classes}
             for r in rows}
+
+
+def taxi_classes_for(db: Session, category: str) -> list[str]:
+    """Какие классы машин корпоративного такси разрешены сотруднику этой категории.
+
+    Пустой список = ограничения нет (генеральный директор). Если строки норм в базе нет —
+    отдаём САМЫЙ СТРОГИЙ класс, а не «без ограничения»: ошибка в справочнике не должна
+    открывать бизнес-класс. Это то же правило, что и у проверки лимитов, где пропавшая
+    строка даёт «проверьте вручную», а не «проверка не нужна».
+    """
+    if category == Employee.CAT_GENDIR:
+        return []
+    row = db.get(LimitRule, category)
+    if row is None:
+        log.warning("Нет норм для категории %r — класс такси взят самый строгий", category)
+        return ["econom"]
+    return [c.strip() for c in (row.taxi_classes or "").split(",") if c.strip()]
 
 
 def per_diem(db: Session) -> int:

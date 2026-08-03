@@ -15,6 +15,7 @@ from app.models.db import get_db
 from app.models.models import Employee, LimitRule, Setting, PER_DIEM_KEY, User
 from app.schemas.schemas import LimitsIn
 from app.services.audit import log_action
+from app.integrations.taxi_yandex import TAXI_CLASSES
 from app.services.limits import (AIR_RANK, RAIL_RANK, DEFAULT_PER_DIEM,
                                  can_edit_limits, per_diem)
 
@@ -29,6 +30,7 @@ FIELD_TITLES = {
     "air_max": "класс авиабилета", "rail_max": "класс ж/д",
     "hotel_msk": "проживание Москва", "hotel_region": "проживание регионы",
     "spb_rail": "потолок ж/д Москва↔Петербург",
+    "taxi_classes": "класс такси",
 }
 
 
@@ -37,6 +39,14 @@ def _money(value) -> str:
     if value is None:
         return "не проверяется"
     return f"{value:,.0f}".replace(",", " ")
+
+
+def _classes_ru(value: str | None) -> str:
+    """«econom,comfort» → «эконом, комфорт»; пусто → «без ограничения».
+    В журнале должно быть читаемо человеком, а не кодами партнёра."""
+    names = [TAXI_CLASSES.get(c.strip(), c.strip())
+             for c in (value or "").split(",") if c.strip()]
+    return ", ".join(names) or "без ограничения"
 
 
 @router.get("")
@@ -49,7 +59,8 @@ def get_limits(db: Session = Depends(get_db),
     rules = [{"category": Employee.CAT_GENDIR,
               "category_title": Employee.CATEGORY_TITLES[Employee.CAT_GENDIR],
               "checked": False, "air_max": None, "rail_max": None,
-              "hotel_msk": None, "hotel_region": None, "spb_rail": None}]
+              "hotel_msk": None, "hotel_region": None, "spb_rail": None,
+              "taxi_classes": None}]
     for category in EDITABLE_CATEGORIES:
         r = rows.get(category)
         if r is None:      # строку потеряли — на экране её просто не будет, молчать нельзя
@@ -59,7 +70,7 @@ def get_limits(db: Session = Depends(get_db),
                       "checked": True,
                       "air_max": r.air_max, "rail_max": r.rail_max,
                       "hotel_msk": r.hotel_msk, "hotel_region": r.hotel_region,
-                      "spb_rail": r.spb_rail})
+                      "spb_rail": r.spb_rail, "taxi_classes": r.taxi_classes})
 
     # «Последнее изменение» — самое свежее из обеих таблиц
     changed = [(r.updated_at, r.updated_by) for r in rows.values() if r.updated_at]
@@ -76,6 +87,7 @@ def get_limits(db: Session = Depends(get_db),
         # и проверка лимитов молча перестанет работать.
         "air_classes": list(AIR_RANK.keys()),
         "rail_classes": list(RAIL_RANK.keys()),
+        "taxi_classes_all": [{"code": c, "title": t} for c, t in TAXI_CLASSES.items()],
         "rules": rules,
     }
 
@@ -106,6 +118,11 @@ def save_limits(data: LimitsIn, db: Session = Depends(get_db),
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                                 f"Класс ж/д «{item.rail_max}» портал не знает. "
                                 f"Допустимо: {', '.join(RAIL_RANK)}.")
+        for code in [c.strip() for c in (item.taxi_classes or "").split(",") if c.strip()]:
+            if code not in TAXI_CLASSES:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                    f"Класс такси «{code}» портал не знает. "
+                                    f"Допустимо: {', '.join(TAXI_CLASSES)}.")
 
     now = datetime.utcnow()
     changes: list[str] = []
@@ -117,15 +134,22 @@ def save_limits(data: LimitsIn, db: Session = Depends(get_db),
                             hotel_msk=0, hotel_region=0, spb_rail=None)
             db.add(row)
         title = Employee.CATEGORY_TITLES.get(item.category, item.category)
-        for field in ("air_max", "rail_max", "hotel_msk", "hotel_region", "spb_rail"):
+        for field in ("air_max", "rail_max", "hotel_msk", "hotel_region", "spb_rail",
+                      "taxi_classes"):
             old = getattr(row, field)
             new = getattr(item, field)
             if field in ("air_max", "rail_max"):
                 new = new.strip().lower()
+            if field == "taxi_classes":
+                new = ",".join(c.strip() for c in (new or "").split(",") if c.strip())
             if old == new:
                 continue
-            shown_old = old if field in ("air_max", "rail_max") else _money(old)
-            shown_new = new if field in ("air_max", "rail_max") else _money(new)
+            if field == "taxi_classes":
+                shown_old, shown_new = _classes_ru(old), _classes_ru(new)
+            elif field in ("air_max", "rail_max"):
+                shown_old, shown_new = old, new
+            else:
+                shown_old, shown_new = _money(old), _money(new)
             changes.append(f"{title}, {FIELD_TITLES[field]}: {shown_old} → {shown_new}")
             setattr(row, field, new)
         # Отметка «кто последний трогал нормы» — одна на всё сохранение, поэтому
