@@ -12,7 +12,7 @@ import RequestsList from './pages/RequestsList'
 import RequestNew from './pages/RequestNew'
 import RequestDetailPage from './pages/RequestDetail'
 import EmployeesPage from './pages/EmployeesPage'
-import JournalPage from './pages/JournalPage'
+import AdminPage from './pages/AdminPage'
 import { menuItemsFor } from './menu'
 import { api } from './api'
 import type { User } from './api'
@@ -143,7 +143,7 @@ export default function App() {
           <Route path="/requests/new" element={<RequestNew />} />
           <Route path="/requests/:id" element={<RequestDetailPage />} />
           <Route path="/employees" element={<EmployeesPage />} />
-          <Route path="/journal" element={<JournalPage />} />
+          <Route path="/admin" element={<AdminPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

@@ -12,8 +12,8 @@ export function menuItemsFor(role: string | undefined): MenuItem[] {
     { key: '/', label: 'Заявки' },
     { key: '/employees', label: 'Справочник' },
   ]
-  // Общий журнал показывает чужие заявки и адреса — обходит разграничение
-  // видимости, поэтому только администратору.
-  if (role === 'admin') items.push({ key: '/journal', label: 'Журнал' })
+  // Раздел показывает чужие заявки, адреса и настройки портала — обходит
+  // разграничение видимости, поэтому только администратору.
+  if (role === 'admin') items.push({ key: '/admin', label: 'Администрирование' })
   return items
 }
