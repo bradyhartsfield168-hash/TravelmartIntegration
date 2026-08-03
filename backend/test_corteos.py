@@ -556,12 +556,12 @@ check("класс из ответа партнёра нормализован п
       f"получено {parse_reservation(XML_CLASS).fact.transport_class!r}")
 
 # Законная дешёвая бронь не должна выглядеть превышением из-за чужого слова.
-res_pl = check_limits(category=Employee.CAT_STAFF, destination_city="Казань",
+res_pl = check_limits(db, category=Employee.CAT_STAFF, destination_city="Казань",
                       transport_type="ж/д", transport_class=normalize_class("Плацкартный"))
 check("плацкарт у рядового сотрудника — в пределах лимита", res_pl["overall"] == "within",
       res_pl["overall"])
 # По-настоящему незнакомое слово: не «превышение», а «проверьте вручную».
-res_unknown = check_limits(category=Employee.CAT_STAFF, destination_city="Казань",
+res_unknown = check_limits(db, category=Employee.CAT_STAFF, destination_city="Казань",
                            transport_type="ж/д", transport_class="Вагон-салон")
 check("незнакомый класс — не превышение, а вопрос человеку",
       res_unknown["overall"] == "insufficient", res_unknown["overall"])

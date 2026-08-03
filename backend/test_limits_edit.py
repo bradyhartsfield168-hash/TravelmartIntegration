@@ -47,5 +47,45 @@ check("правку не затёрло", staff.hotel_region == 9999, extra=str(
 staff.hotel_region = 6100  # вернули как было
 db.commit()
 
+print("\n--- 3. check_limits берёт нормы из базы ---")
+from app.services.limits import check_limits, per_diem
+
+def _check(category=Employee.CAT_STAFF, city="Казань", cost=7000):
+    return check_limits(db, category=category, destination_city=city,
+                        transport_type="ж/д", transport_class="купе",
+                        accommodation_cost=cost)
+
+check("проживание 7000 в регионе при норме 6100 — превышение",
+      _check()["overall"] == "exceeded", extra=_check()["overall"])
+staff.hotel_region = 12000
+db.commit()
+check("подняли норму до 12000 — стало в пределах",
+      _check()["overall"] == "within", extra=_check()["overall"])
+staff.hotel_region = 6100
+db.commit()
+
+check("генеральный директор по-прежнему не проверяется",
+      _check(category=Employee.CAT_GENDIR)["overall"] == "not_checked")
+
+# Пропавшая строка норм не должна означать «лимитов нет»
+db.delete(staff); db.commit()
+res = _check()
+check("нет строки норм → «недостаточно данных», а не «не проверяется»",
+      res["overall"] == "insufficient", extra=res["overall"])
+seed_limits(db)                      # вернули строку на место
+staff = db.get(LimitRule, Employee.CAT_STAFF)
+
+print("\n--- 4. Суточные читаются из базы ---")
+check("суточные из базы = 700", per_diem(db) == 700, extra=str(per_diem(db)))
+line = [ln for ln in _check()["lines"] if ln["item"] == "Суточные"][0]
+check("строка «Суточные» показывает значение из базы", line["value"] == "700 ₽",
+      extra=line["value"])
+per = db.get(Setting, PER_DIEM_KEY); per.value = "750"; db.commit()
+check("после изменения на 750 — читается 750", per_diem(db) == 750)
+per.value = "700"; db.commit()
+per_bad = db.get(Setting, PER_DIEM_KEY); per_bad.value = "семьсот"; db.commit()
+check("испорченное значение не роняет портал, берётся запас 700", per_diem(db) == 700)
+per_bad.value = "700"; db.commit()
+
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)

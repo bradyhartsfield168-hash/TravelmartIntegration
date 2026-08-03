@@ -88,6 +88,7 @@ def apply_booking_fact(db: Session, req: Request, fact: BookingFact, actor=None)
 
     # Чего нет в факте — берём плановое из заявки, иначе получим ложное «недостаточно данных».
     result = check_limits(
+        db,
         category=category,
         destination_city=fact.destination_city or req.destination_city,
         transport_type=fact.transport_type or req.transport_type,

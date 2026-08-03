@@ -42,25 +42,25 @@ created_ids = []  # id всех созданных заявок — для уб�
 
 
 print("\n=== 1. Автопроверка лимитов (движок) ===")
-r = check_limits(category=Employee.CAT_STAFF, destination_city="Санкт-Петербург",
+r = check_limits(db, category=Employee.CAT_STAFF, destination_city="Санкт-Петербург",
                  transport_type="ж/д", transport_class="СВ", accommodation_cost=5000)
 check("staff + СВ = превышение класса", r["overall"] == "exceeded", r["overall"])
-r = check_limits(category=Employee.CAT_STAFF, destination_city="Санкт-Петербург",
+r = check_limits(db, category=Employee.CAT_STAFF, destination_city="Санкт-Петербург",
                  transport_type="ж/д", transport_class="купе", accommodation_cost=5000)
 check("staff + купе + проживание 5000 в СПб(регион, лимит 6100) = в пределах",
       r["overall"] == "within", r["overall"])
-r = check_limits(category=Employee.CAT_STAFF, destination_city="Москва",
+r = check_limits(db, category=Employee.CAT_STAFF, destination_city="Москва",
                  transport_type="ж/д", transport_class="купе", accommodation_cost=9000)
 check("staff + проживание 9000 в Москве (лимит 7600) = превышение",
       r["overall"] == "exceeded", r["overall"])
-r = check_limits(category=Employee.CAT_GENDIR, destination_city="Москва",
+r = check_limits(db, category=Employee.CAT_GENDIR, destination_city="Москва",
                  transport_type="авиа", transport_class="бизнес", accommodation_cost=99999)
 check("ген. директор = не проверяется", r["overall"] == "not_checked", r["overall"])
-r = check_limits(category=Employee.CAT_LEAD, destination_city="Санкт-Петербург",
+r = check_limits(db, category=Employee.CAT_LEAD, destination_city="Санкт-Петербург",
                  transport_type="ж/д", transport_class="купе", transport_cost=12000)
 check("ведущий менеджер, ж/д МСК-СПб 12000 (лимит 11000) = превышение",
       r["overall"] == "exceeded", r["overall"])
-r = check_limits(category=Employee.CAT_MANAGEMENT, destination_city="Санкт-Петербург",
+r = check_limits(db, category=Employee.CAT_MANAGEMENT, destination_city="Санкт-Петербург",
                  transport_type="ж/д", transport_class="купе", transport_cost=12000)
 check("руководство, ж/д МСК-СПб 12000 (лимит 13200) = в пределах",
       r["overall"] == "within", r["overall"])

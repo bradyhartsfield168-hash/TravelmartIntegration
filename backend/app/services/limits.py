@@ -13,7 +13,10 @@
 """
 import logging
 
-from app.models.models import Employee
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.models import Employee, LimitRule, Setting, PER_DIEM_KEY
 
 log = logging.getLogger("portal.limits")
 
@@ -56,11 +59,25 @@ DEFAULT_RULES = {
 }
 DEFAULT_PER_DIEM = 700   # суточные по РФ; заграница (2500 ₽) отложена — нет образца билета
 
-# Временный мостик: check_limits ещё читает нормы отсюда (переезд на базу — следующим шагом).
-LIMITS = {Employee.CAT_GENDIR: None, **{
-    k: {"air_max": v["air_max"], "rail_max": v["rail_max"],
-        "hotel": {"msk": v["hotel_msk"], "region": v["hotel_region"]},
-        "spb_rail": v["spb_rail"]} for k, v in DEFAULT_RULES.items()}}
+
+def load_rules(db: Session) -> dict[str, dict]:
+    """Нормы из базы в том виде, в каком их ждёт check_limits."""
+    rows = db.scalars(select(LimitRule)).all()
+    return {r.category: {"air_max": r.air_max, "rail_max": r.rail_max,
+                         "hotel": {"msk": r.hotel_msk, "region": r.hotel_region},
+                         "spb_rail": r.spb_rail}
+            for r in rows}
+
+
+def per_diem(db: Session) -> int:
+    """Суточные по РФ. Значение хранится строкой — если оно испорчено, берём запас
+    из кода: сорванная генерация «Титула» хуже, чем устаревшая цифра в нём."""
+    row = db.get(Setting, PER_DIEM_KEY)
+    try:
+        return int(row.value) if row else DEFAULT_PER_DIEM
+    except (TypeError, ValueError):
+        log.warning("Суточные в базе испорчены (%r) — взят запас %s", row.value, DEFAULT_PER_DIEM)
+        return DEFAULT_PER_DIEM
 
 MOSCOW_NAMES = {"москва", "moscow", "г. москва", "г москва"}
 SPB_NAMES = {"санкт-петербург", "спб", "санкт петербург", "petersburg", "saint petersburg", "с-пб"}
@@ -78,7 +95,7 @@ def is_spb(city: str) -> bool:
     return _norm_city(city) in SPB_NAMES
 
 
-def check_limits(*, category: str, destination_city: str,
+def check_limits(db: Session, *, category: str, destination_city: str,
                  origin_city: str = "Москва",
                  transport_type: str | None = None,
                  transport_class: str | None = None,
@@ -97,12 +114,24 @@ def check_limits(*, category: str, destination_city: str,
         "lines": [],
     }
 
-    norms = LIMITS.get(category)
-    if norms is None:  # ген. директор — не проверяется
+    if category == Employee.CAT_GENDIR:   # ген. директор — не проверяется
         result["overall"] = "not_checked"
         result["lines"].append({
             "item": "Проверка лимитов", "value": "—", "limit": "по факту",
             "status": "ok", "note": "Командировки генерального директора не проверяются."})
+        return result
+
+    norms = load_rules(db).get(category)
+    if norms is None:
+        # Пропавшая строка норм — это НЕ «лимитов нет». Раньше и директор, и незнакомая
+        # категория давали один ответ «не проверяется», то есть опечатка молча снимала
+        # проверку. Теперь отдаём проверку человеку.
+        log.warning("В справочнике нет норм для категории %r — проверка отдана человеку", category)
+        result["overall"] = "insufficient"
+        result["lines"].append({
+            "item": "Проверка лимитов", "value": "—", "limit": "—", "status": "unknown",
+            "note": f"В справочнике нет норм для категории «{result['category_title']}» — "
+                    "проверьте вручную и сообщите администратору портала."})
         return result
 
     dest_msk = is_moscow(destination_city)
@@ -163,8 +192,9 @@ def check_limits(*, category: str, destination_city: str,
                       "note": "" if ok else "Стоимость проживания выше лимита."})
         statuses.append("ok" if ok else "exceeded")
 
-    # --- 3. Суточные (фиксированы, справочно) ---
-    lines.append({"item": "Суточные", "value": "700 ₽", "limit": "700 ₽",
+    # --- 3. Суточные (справочно; норма из справочника, одна на всех) ---
+    allowance = per_diem(db)
+    lines.append({"item": "Суточные", "value": f"{allowance} ₽", "limit": f"{allowance} ₽",
                   "status": "ok", "note": "Фиксированная норма (РФ)."})
 
     if "exceeded" in statuses:
