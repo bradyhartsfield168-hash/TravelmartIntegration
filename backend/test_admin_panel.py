@@ -202,5 +202,56 @@ finally:
         a.role = admin_original_role
     db.commit()
 
+print("\n--- 6. Настройки на экране ---")
+from app.api.admin import get_settings, save_settings
+from app.schemas.schemas import SettingsIn, SettingIn
+
+drop("TITUL_EMAIL"); drop("EMAIL_ENABLED")
+view = get_settings(db, admin_user)
+check("отданы все редактируемые настройки", len(view["editable"]) == len(appsettings.EDITABLE))
+titul = [f for f in view["editable"] if f["key"] == "TITUL_EMAIL"][0]
+check("у настройки есть человеческое название и подсказка",
+      titul["title"] and titul["hint"])
+check("значение без строки в базе помечено как «из файла»", titul["from_env"] is True)
+check("нередактируемые выключатели показаны справочно",
+      any(f["key"] == "AD_LOGIN_ENABLED" for f in view["readonly"]))
+check("не администратору настройки не отдаются",
+      fails(lambda: get_settings(db, hr_user), 403))
+
+before = db.query(AuditLog).count()
+save_settings(SettingsIn(items=[SettingIn(key="TITUL_EMAIL", value="buh@example.com")]),
+              db, admin_user); db.commit()
+check("настройка сохранилась", appsettings.get_str(db, "TITUL_EMAIL") == "buh@example.com")
+entry = db.query(AuditLog).order_by(AuditLog.id.desc()).first()
+check("в журнале прежнее и новое значение",
+      "buh@example.com" in (entry.details or "") and "→" in (entry.details or ""),
+      extra=entry.details)
+check("значение помечено как «изменено на портале»",
+      [f for f in get_settings(db, admin_user)["editable"]
+       if f["key"] == "TITUL_EMAIL"][0]["from_env"] is False)
+
+after = db.query(AuditLog).count()
+save_settings(SettingsIn(items=[SettingIn(key="TITUL_EMAIL", value="buh@example.com")]),
+              db, admin_user); db.commit()
+check("повторное сохранение того же значения журнал не засоряет",
+      db.query(AuditLog).count() == after)
+
+check("ключ вне белого списка отклонён",
+      fails(lambda: save_settings(
+          SettingsIn(items=[SettingIn(key="SECRET_KEY", value="ой")]), db, admin_user), 422))
+check("негодное значение отклонено",
+      fails(lambda: save_settings(
+          SettingsIn(items=[SettingIn(key="APP_BASE_URL", value="portal")]), db, admin_user), 422))
+check("после отказов настройка не изменилась",
+      appsettings.get_str(db, "TITUL_EMAIL") == "buh@example.com")
+check("не администратор настройки не сохраняет",
+      fails(lambda: save_settings(
+          SettingsIn(items=[SettingIn(key="TITUL_EMAIL", value="x@y.ru")]), db, hr_user), 403))
+
+save_settings(SettingsIn(items=[SettingIn(key="TITUL_EMAIL", value=None)]), db, admin_user)
+db.commit()
+check("сброс вернул значение из файла", appsettings.get_str(db, "TITUL_EMAIL") == cfg.TITUL_EMAIL,
+      extra=appsettings.get_str(db, "TITUL_EMAIL"))
+
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)

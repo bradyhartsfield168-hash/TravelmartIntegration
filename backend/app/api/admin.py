@@ -4,14 +4,18 @@
 то есть обходит разграничение видимости из модуля 2. Поэтому доступ к нему
 уже, чем «всем участникам согласования».
 """
+from datetime import datetime, timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
+from app.core.config import settings as cfg
 from app.core.security import get_current_user
 from app.models.db import get_db
-from app.models.models import AuditLog, Notification, User, Role
-from app.schemas.schemas import RoleIn
+from app.models.models import AuditLog, Notification, User, Role, Setting
+from app.schemas.schemas import RoleIn, SettingsIn
+from app.services import appsettings
 from app.services.audit import log_action
 from app.services.employees import find_employee
 
@@ -110,3 +114,109 @@ def change_role(user_id: int, data: RoleIn, db: Session = Depends(get_db),
     log_action(db, "Изменена роль", f"{target.full_name}: {was} → {became}", None, user)
     db.commit()
     return {"changed": True}
+
+
+# Выключатели, которые панель ПОКАЗЫВАЕТ, но менять не даёт. Причины разные, обе
+# честные: домен и переход с корпоративного портала одним щелчком запирают в портале
+# всех, включая администратора; фоновые опросы поднимаются один раз при старте, и
+# переключатель создавал бы ложное впечатление, что изменение подействовало.
+READONLY_FLAGS = [
+    ("AD_LOGIN_ENABLED", "Вход через домен",
+     "Меняется в файле .env — неверное включение запирает вход всем."),
+    ("PROXY_SSO_ENABLED", "Вход без пароля через привратник",
+     "Меняется в файле .env — неверное включение запирает вход всем."),
+    ("ONEC_ENABLED", "Создание командировки в 1С:ЗУП", "Меняется в файле .env."),
+    ("MAIL_IMAP_ENABLED", "Чтение почты (билеты)",
+     "Меняется в файле .env: фоновое чтение запускается при старте портала."),
+    ("CORTEOS_ENABLED", "Обмен с Демлинком",
+     "Меняется в файле .env: фоновый опрос запускается при старте портала."),
+    ("BACKUP_ENABLED", "Резервное копирование базы",
+     "Меняется в файле .env: копирование запускается при старте портала."),
+]
+
+
+@router.get("/settings")
+def get_settings(db: Session = Depends(get_db),
+                 user: User = Depends(get_current_user)) -> dict:
+    """Настройки для экрана: редактируемые — со значениями, прочие — справочно."""
+    _require_admin(user)
+
+    editable = []
+    for field in appsettings.EDITABLE:
+        row = db.get(Setting, field.key)
+        editable.append({
+            "key": field.key, "title": field.title, "kind": field.kind, "hint": field.hint,
+            "value": appsettings.get_str(db, field.key),
+            # from_env=True — значение берётся из файла, строки в базе нет. На экране это
+            # подписано «из файла», а кнопка «Сбросить» для такой настройки не нужна.
+            "from_env": row is None,
+            "env_value": str(getattr(cfg, field.key, "") or ""),
+            "updated_at": row.updated_at if row else None,
+            "updated_by": row.updated_by if row else None,
+        })
+
+    return {
+        "editable": editable,
+        "readonly": [{"key": key, "title": title, "hint": hint,
+                      "enabled": bool(getattr(cfg, key, False))}
+                     for key, title, hint in READONLY_FLAGS],
+    }
+
+
+@router.put("/settings")
+def save_settings(data: SettingsIn, db: Session = Depends(get_db),
+                  user: User = Depends(get_current_user)) -> dict:
+    """Сохраняет настройки. value=None — сброс к значению из файла .env.
+
+    Сначала проверяем ВСЁ, потом сохраняем: наполовину применённые настройки хуже,
+    чем неприменённые — по ним уже уйдут письма.
+    """
+    _require_admin(user)
+
+    prepared = []
+    for item in data.items:
+        if item.key not in appsettings.BY_KEY:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                f"Настройка «{item.key}» не меняется через портал — "
+                                "только в файле .env.")
+        if item.value is None:
+            prepared.append((item.key, None))
+            continue
+        try:
+            prepared.append((item.key, appsettings.validate(item.key, item.value)))
+        except ValueError as exc:
+            title = appsettings.BY_KEY[item.key].title
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"«{title}»: {exc}")
+
+    now = datetime.utcnow()
+    changes: list[str] = []
+
+    for key, value in prepared:
+        title = appsettings.BY_KEY[key].title
+        was = appsettings.get_str(db, key)
+        row = db.get(Setting, key)
+
+        if value is None:                      # сброс к файлу
+            if row is None:
+                continue
+            db.delete(row)
+            became = str(getattr(cfg, key, "") or "")
+            if was != became:
+                changes.append(f"{title}: {was or 'пусто'} → {became or 'пусто'} (из файла)")
+            continue
+
+        if was == value and row is not None:
+            continue
+        if row is None:
+            row = Setting(key=key, value=value)
+            db.add(row)
+        else:
+            row.value = value
+        row.updated_at, row.updated_by = now, user.full_name
+        if was != value:
+            changes.append(f"{title}: {was or 'пусто'} → {value or 'пусто'}")
+
+    for text in changes:
+        log_action(db, "Изменена настройка", text, None, user)
+    db.commit()
+    return {"saved": len(changes), "changes": changes}
