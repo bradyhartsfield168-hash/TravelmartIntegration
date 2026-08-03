@@ -10,7 +10,9 @@
 хранятся в requests.notify_overrides.
 
 Настройки — в backend/.env: EMAIL_ENABLED, SMTP_HOST, SMTP_PORT, SMTP_USER,
-SMTP_PASSWORD (пароль приложения Яндекса, НЕ обычный пароль от почты).
+SMTP_PASSWORD (пароль приложения Яндекса, НЕ обычный пароль от почты); рассылка,
+тестовый получатель и адрес портала переопределяются на экране
+«Администрирование → Настройки».
 Сбой отправки не ломает согласование: статус ошибки записывается в журнал.
 """
 import logging
@@ -26,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.models import Notification, Decision, Stage
+from app.services import appsettings
 
 log = logging.getLogger("portal.notify")
 
@@ -56,9 +59,13 @@ STATUS_COLORS = {  # цвет плашки статуса, как в приме�
 }
 
 
-def link_to_request(request_id: int) -> str:
-    """Кликабельная ссылка на заявку в нашей программе (для писем)."""
-    return f"{settings.APP_BASE_URL}/requests/{request_id}"
+def link_to_request(db: Session, request_id: int) -> str:
+    """Кликабельная ссылка на заявку в нашей программе (для писем).
+
+    Адрес портала берётся через слой настроек: его меняют на экране
+    «Администрирование → Настройки», без правки .env и перезапуска.
+    """
+    return f"{appsettings.get_str(db, 'APP_BASE_URL')}/requests/{request_id}"
 
 
 def recipients_for(req, role_key: str) -> list[str]:
@@ -111,7 +118,7 @@ def render_request_email(db: Session, req, intro: str,
                          extra_rows: list[tuple[str, str]] | None = None) -> tuple[str, str]:
     """Собирает текстовую и HTML-версию письма по данным заявки."""
     chain = _chain_rows(db, req)
-    url = link_to_request(req.id)
+    url = link_to_request(db, req.id)
     number = f"№{req.external_id}" if req.external_id else f"№{req.id} (внутренний)"
 
     info_rows = [
@@ -288,13 +295,14 @@ def plan_email(db: Session, request_id: int | None, to_email: str, subject: str,
         ))
         return
 
-    # Тестовый режим: все письма перенаправляются на один адрес (см. config)
+    # Тестовый режим: все письма перенаправляются на один адрес
     journal_to = to_email
-    if settings.NOTIFY_TEST_REDIRECT:
-        journal_to = f"{settings.NOTIFY_TEST_REDIRECT} (ТЕСТ; настоящий получатель: {to_email})"
-        to_email = settings.NOTIFY_TEST_REDIRECT
+    test_redirect = appsettings.get_str(db, "NOTIFY_TEST_REDIRECT")
+    if test_redirect:
+        journal_to = f"{test_redirect} (ТЕСТ; настоящий получатель: {to_email})"
+        to_email = test_redirect
 
-    if not settings.EMAIL_ENABLED:
+    if not appsettings.get_bool(db, "EMAIL_ENABLED"):
         status = "запланировано (отправка почты выключена)"
     else:
         try:

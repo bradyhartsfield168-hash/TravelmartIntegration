@@ -16,7 +16,7 @@ from app.services.excel_service import store_titul, STORAGE_DIR
 from app.services.notify import plan_email, notify_stage
 from app.services.audit import log_action
 from app.integrations.onec_zup import create_trip_in_1c
-from app.core.config import settings
+from app.services import appsettings
 
 
 @dataclass
@@ -118,7 +118,7 @@ def finalize_from_booking(db: Session, req: Request, booking: BookingData,
                        "Билеты по вашей командировке во вложении.", attachments=emp_atts)
     fio = booking.passenger
     if titul_path.exists():
-        plan_email(db, req.id, settings.TITUL_EMAIL, f"Командировка {trip_type}",
+        plan_email(db, req.id, appsettings.get_str(db, "TITUL_EMAIL"), f"Командировка {trip_type}",
                    f"Коллеги, добрый день!\nНаправляю информацию о командировке {fio} ({trip_type}) "
                    f"с {trip.date_departure:%d.%m}–{trip.date_arrival:%d.%m}. Просьба принять в работу. Спасибо!",
                    attachments=[(titul_path.name, titul_path.read_bytes())])

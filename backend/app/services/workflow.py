@@ -48,6 +48,35 @@ STAGE_ROLES = {
     Stage.OFFICE_MANAGER: Role.OFFICE_MANAGER,
 }
 
+# Пояснение, которое попадает в решение, письмо и журнал при пропуске этапа.
+SKIP_REASONS = {
+    Role.DIRECTOR: "Этап пропущен — заявку создал генеральный директор.",
+    Role.DEPT_HEAD: "Этап пропущен — заявку создал руководитель отдела.",
+}
+
+
+def stages_to_skip(user: User, dept_head_name: str | None) -> list[str]:
+    """Какие этапы согласования не нужны, потому что их согласующий сам создал заявку.
+
+    Генеральный директор — последняя инстанция: его заявка не нуждается ни в чьём
+    согласии, поэтому пропускаются оба этапа (даже если руководителя у сотрудника нет —
+    лишний код на этот случай не нужен, этапа всё равно не будет в цепочке).
+
+    Руководитель отдела пропускает свой этап, только если согласующим для ЭТОГО
+    сотрудника портал определил его самого. Проверять одну лишь роль нельзя: в отделе
+    бывает несколько руководителей (а с переходом прав на группы домена их станет
+    больше), и тогда любой из них обходил бы согласование, просто создав заявку.
+    """
+    from app.services.employees import normalize_name
+
+    if user.role == Role.DIRECTOR:
+        return [Stage.DEPT_HEAD_REVIEW, Stage.DIRECTOR_REVIEW]
+    if (user.role == Role.DEPT_HEAD and dept_head_name
+            and normalize_name(dept_head_name) == normalize_name(user.full_name)):
+        return [Stage.DEPT_HEAD_REVIEW]
+    return []
+
+
 ACTION_TITLES = {
     "approve": "Согласовать",
     "reject": "Не могу согласовать",

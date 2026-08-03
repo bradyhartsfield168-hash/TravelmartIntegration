@@ -35,6 +35,7 @@ def _safe_exec(conn, sql: str):
 
 with engine.connect() as _conn:
     _safe_exec(_conn, "ALTER TABLE requests ADD COLUMN notify_overrides JSON")
+    _safe_exec(_conn, "ALTER TABLE users ADD COLUMN last_login_at DATETIME")
     # Предупреждение: этап оформления билетов офис-менеджером — часть цепочки
     # по схеме-«мостику» TravelMart, автоматической миграцией сгонять с него заявки нельзя!
     # --- Цепочка ТЗ v4.0: новые колонки заявки ---

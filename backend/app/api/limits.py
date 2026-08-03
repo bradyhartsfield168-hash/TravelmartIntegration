@@ -68,7 +68,7 @@ def get_limits(db: Session = Depends(get_db),
     last = max(changed, default=(None, None))
 
     return {
-        "editable": can_edit_limits(user),
+        "editable": can_edit_limits(db, user),
         "per_diem": per_diem(db),
         "updated_at": last[0], "updated_by": last[1],
         # Списки классов отдаём с сервера, чтобы выпадающие списки на экране и проверка
@@ -84,7 +84,7 @@ def get_limits(db: Session = Depends(get_db),
 def save_limits(data: LimitsIn, db: Session = Depends(get_db),
                 user: User = Depends(get_current_user)) -> dict:
     """Сохраняет вкладку целиком. Пишет в журнал только то, что действительно изменилось."""
-    if not can_edit_limits(user):
+    if not can_edit_limits(db, user):
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "Менять лимиты может генеральный директор, администратор портала "
                             "или сотрудник, которому это право выдано отдельно.")

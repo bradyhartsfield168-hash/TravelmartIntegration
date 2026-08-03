@@ -132,17 +132,17 @@ from app.core.config import settings as cfg
 from app.services.limits import can_edit_limits
 
 hr_user = db.query(User).filter(User.email == "hr@medfarmu.ru").first()
-check("генеральный директор правит", can_edit_limits(director) is True)
-check("HR не правит", can_edit_limits(hr_user) is False)
+check("генеральный директор правит", can_edit_limits(db, director) is True)
+check("HR не правит", can_edit_limits(db, hr_user) is False)
 
 admin_user = db.query(User).filter(User.role == Role.ADMIN).first()
-check("администратор правит", can_edit_limits(admin_user) is True)
+check("администратор правит", can_edit_limits(db, admin_user) is True)
 
 cfg.LIMITS_EDITORS = "  HR@Medfarmu.RU , someone@medfarmu.ru "
 check("почта из настройки правит (регистр и пробелы не мешают)",
-      can_edit_limits(hr_user) is True)
+      can_edit_limits(db, hr_user) is True)
 cfg.LIMITS_EDITORS = ""
-check("настройку очистили — право пропало", can_edit_limits(hr_user) is False)
+check("настройку очистили — право пропало", can_edit_limits(db, hr_user) is False)
 
 print("\n--- 7. Эндпоинты чтения и сохранения ---")
 from fastapi import HTTPException

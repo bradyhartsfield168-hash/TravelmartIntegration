@@ -73,7 +73,7 @@ data = RequestCreateIn(
     date_start=d1, date_end=d2, purpose="Решение рабочих вопросов",
     trip_composition="билеты и отель", transport_type="ж/д",
     transport_class="купе", accommodation_cost=5000)
-out = create_request(data, db, director)
+out = create_request(data, db, hr)
 req1_id = out["id"]
 created_ids.append(req1_id)
 check("этап = руководитель отдела", out["stage"] == Stage.DEPT_HEAD_REVIEW, out["stage"])
@@ -89,7 +89,7 @@ data = RequestCreateIn(
     destination_city="Казань", date_start=d1, date_end=d2,
     purpose="Обучение", transport_type="авиа", transport_class="эконом",
     accommodation_cost=6000)
-out = create_request(data, db, director)
+out = create_request(data, db, hr)
 created_ids.append(out["id"])
 check("этап = сразу директор (руководитель отдела)",
       out["stage"] == Stage.DIRECTOR_REVIEW, out["stage"])
@@ -102,13 +102,13 @@ data = RequestCreateIn(
     purpose="Встреча с партнёрами", transport_type="ж/д", transport_class="СВ",
     accommodation_cost=5000)  # СВ для staff = превышение
 try:
-    create_request(data, db, director)
+    create_request(data, db, hr)
     check("без комментария при превышении — отклонено", False, "исключения не было")
 except HTTPException as e:
     check("без комментария при превышении — отклонено (422)", e.status_code == 422, e.status_code)
 # теперь с комментарием
 data.over_limit_comment = "Не было мест в купе, согласовано устно с директором"
-out = create_request(data, db, director)
+out = create_request(data, db, hr)
 created_ids.append(out["id"])
 check("с комментарием — заявка создана", out["id"] is not None)
 check("снимок лимитов = превышение", out["limit_result"]["overall"] == "exceeded",
@@ -142,7 +142,7 @@ data = RequestCreateIn(
     employee_name="Бурцева Вероника Викторовна", payer="МФД",
     destination_city="Сочи", date_start=d1, date_end=d2, purpose="Обучение",
     transport_type="авиа", transport_class="эконом", accommodation_cost=5000)
-out = create_request(data, db, director)
+out = create_request(data, db, hr)
 rid = out["id"]
 created_ids.append(rid)
 head_stage = out["stage"]

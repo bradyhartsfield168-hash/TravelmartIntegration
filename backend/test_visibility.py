@@ -75,7 +75,12 @@ data_a = RequestCreateIn(employee_name="Антипов Степан Алекса
     accommodation_cost=5000)
 dir_user = db.query(User).filter(User.email == "nikolay.bordey@medfarmu.ru").first()
 hr_user = db.query(User).filter(User.email == "hr@medfarmu.ru").first()
-oa = create_request(data_a, db, dir_user); created.append(oa["id"])
+# Автор заявки — офис-менеджер, а не HR и не директор. Директор не годится: заявка,
+# созданная им, теперь проходит согласование целиком (см. test_autoapprove.py). HR тоже
+# не годится: ниже проверяется, что HR НЕ получает ссылку перехода по ЧУЖОЙ заявке,
+# а у автора это право есть — проверка стала бы фиктивной.
+om_user = db.query(User).filter(User.email == "irina.yudina@medfarmu.ru").first()
+oa = create_request(data_a, db, om_user); created.append(oa["id"])
 
 # Пользователь-руководитель с ФИО из справочника (чтобы отдел определился)
 head_user = db.query(User).filter(User.full_name == "Виноградов Алексей Евгеньевич").first()
@@ -113,7 +118,7 @@ except HTTPException as e:
 # Действие возвращает деталь даже если после перехода заявка вне охвата актора
 # (директор согласует свою очередь → портал сам оформляет и уводит заявку
 # на «Подписание в СБИС»; ответ не должен упасть 403)
-oa2 = create_request(data_a, db, dir_user); created.append(oa2["id"])
+oa2 = create_request(data_a, db, hr_user); created.append(oa2["id"])
 do_action(oa2["id"], ActionIn(action="approve", expected_stage=Stage.DEPT_HEAD_REVIEW), db, head_user)
 res = do_action(oa2["id"], ActionIn(action="approve", expected_stage=Stage.DIRECTOR_REVIEW), db, dir_user)
 check("после действия директора ответ отдаётся (не 403)", res["stage"] == Stage.SBIS_SIGNING, res["stage"])

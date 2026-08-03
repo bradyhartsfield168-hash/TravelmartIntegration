@@ -176,3 +176,19 @@ class LimitsIn(BaseModel):
     """
     per_diem: int = Field(ge=0, le=100_000)
     rules: list[LimitRuleIn]
+
+
+class RoleIn(BaseModel):
+    """Новая роль учётной записи (экран «Администрирование → Люди»)."""
+    role: str
+
+
+class SettingIn(BaseModel):
+    """Одна настройка. value=None означает «сбросить к значению из файла .env»."""
+    key: str
+    value: str | None = None
+
+
+class SettingsIn(BaseModel):
+    """Вкладка «Настройки» целиком: кнопка «Сохранить» одна, значит и запрос один."""
+    items: list[SettingIn]
