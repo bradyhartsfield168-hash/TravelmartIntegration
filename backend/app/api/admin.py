@@ -210,7 +210,7 @@ def save_settings(data: SettingsIn, db: Session = Depends(get_db),
                 changes.append(f"{title}: {was or 'пусто'} → {became or 'пусто'} (из файла)")
             continue
 
-        if was == value and row is not None:
+        if was == value:
             continue
         if row is None:
             row = Setting(key=key, value=value)

@@ -253,6 +253,18 @@ try:
     check("у настройки есть человеческое название и подсказка",
           titul["title"] and titul["hint"])
     check("значение без строки в базе помечено как «из файла»", titul["from_env"] is True)
+
+    # Сохранение значения, СОВПАДАЮЩЕГО с .env, когда строки в базе ещё нет, не
+    # должно создавать строку — иначе настройка молча «прилипает» к базе и
+    # перестаёт следовать за файлом (ничего не изменилось, а from_env стало бы false).
+    save_settings(SettingsIn(items=[SettingIn(key="TITUL_EMAIL", value=cfg.TITUL_EMAIL)]),
+                  db, admin_user); db.commit()
+    check("сохранение значения, равного .env, не создаёт строку в базе",
+          db.get(Setting, "TITUL_EMAIL") is None)
+    check("после такого сохранения настройка всё ещё читается как «из файла»",
+          [f for f in get_settings(db, admin_user)["editable"]
+           if f["key"] == "TITUL_EMAIL"][0]["from_env"] is True)
+
     check("нередактируемые выключатели показаны справочно",
           any(f["key"] == "AD_LOGIN_ENABLED" for f in view["readonly"]))
     check("третья дверь входа (переход с корпоративного портала) тоже показана",
@@ -297,8 +309,11 @@ try:
         # равным тому, что уже было. Здесь это и моделируем: одно сохранение того
         # же «true», которое уже стоит в .env.
         before_toggle = db.query(AuditLog).count()
-        save_settings(SettingsIn(items=[SettingIn(key="EMAIL_ENABLED", value="true")]),
-                      db, admin_user); db.commit()
+        result = save_settings(SettingsIn(items=[SettingIn(key="EMAIL_ENABLED", value="true")]),
+                                db, admin_user); db.commit()
+        check("выключить-и-включить обратно выключатель ничего не сохраняет "
+              "(не пишет живой EMAIL_ENABLED=true в базу)",
+              result == {"saved": 0, "changes": []}, extra=str(result))
         check("выключить-и-включить обратно выключатель журнал не засоряет",
               db.query(AuditLog).count() == before_toggle)
     finally:
