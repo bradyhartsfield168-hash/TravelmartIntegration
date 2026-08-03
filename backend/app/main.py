@@ -45,6 +45,10 @@ with engine.connect() as _conn:
         "transport_cost FLOAT", "accommodation_cost FLOAT", "over_limit_comment TEXT",
         "limit_result JSON",
         "booking_fact JSON", "fact_over_limit_comment TEXT",
+        # Корпоративное такси (03.08.2026)
+        "taxi_wanted BOOLEAN DEFAULT 0", "taxi_user_id VARCHAR(64)",
+        "taxi_limit_id VARCHAR(64)", "taxi_status VARCHAR(30) DEFAULT 'не требуется'",
+        "taxi_error TEXT", "taxi_orders JSON",
     ):
         _safe_exec(_conn, f"ALTER TABLE requests ADD COLUMN {_col}")
     # Уникальность № командировки с сайта (NULL разрешён многократно — частичный индекс).

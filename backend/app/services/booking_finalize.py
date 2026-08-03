@@ -145,4 +145,9 @@ def finalize_from_booking(db: Session, req: Request, booking: BookingData,
                  [("Тип", trip_type), ("Создание в 1С:ЗУП", onec.get("status", "—"))])
     log_action(db, "Оформление финализировано: Титул + 1С",
                f"Тип {trip_type}; {onec.get('status', '')}", req.id, actor)
+    # Корпоративное такси — ПОСЛЕДНИМ шагом: если Яндекс недоступен, заявка всё равно
+    # оформлена, «Титул» собран и документ в 1С создан. Ошибка видна в карточке.
+    from app.services.taxi_access import connect_taxi
+    connect_taxi(db, req, actor)
+
     return {"ok": True, "trip_type": trip_type, "onec": onec.get("status", "")}

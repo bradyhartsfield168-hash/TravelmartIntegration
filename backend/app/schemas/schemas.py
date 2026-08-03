@@ -58,6 +58,8 @@ class RequestCreateIn(BaseModel):
     transport_cost: float | None = None       # стоимость билетов, ₽
     accommodation_cost: float | None = None   # стоимость проживания за сутки, ₽
     over_limit_comment: str | None = None     # обязателен, если есть превышение лимитов
+    # Корпоративное такси: сотрудник решает сам. Отказался — сможет подключить позже кнопкой.
+    taxi_wanted: bool = False
 
     @field_validator("payer")
     @classmethod
@@ -130,6 +132,11 @@ class RequestOut(BaseModel):
     booking_fact: dict | None = None
     fact_over_limit_comment: str | None = None
     needs_fact_explanation: bool = False
+    # Корпоративное такси: попросил ли сотрудник, подключено ли, и совершённые поездки
+    taxi_wanted: bool = False
+    taxi_status: str = "не требуется"
+    taxi_error: str | None = None
+    taxi_orders: list | None = None
     # Пометки видимости (модуль 2): проставляются в списке и карточке
     is_mine: bool = False
     is_creator: bool = False
@@ -154,6 +161,11 @@ class ActionIn(BaseModel):
 class FactCommentIn(BaseModel):
     """Пояснение сотрудника, почему фактическая бронь превысила лимиты."""
     comment: str
+
+
+class TaxiConnectIn(BaseModel):
+    """Ручное подключение корпоративного такси; телефон можно уточнить прямо здесь."""
+    phone: str | None = None
 
 
 # --- Нормы командировочных расходов (вкладка «Справочник → Лимиты») ---

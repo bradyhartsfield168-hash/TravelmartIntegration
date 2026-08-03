@@ -10,7 +10,7 @@ from app.models.db import get_db
 from app.models.models import Request, Decision, Stage, User, Role, AuditLog, Notification
 from app.schemas.schemas import (
     RequestCreateIn, RequestOut, RequestDetailOut, DecisionOut, TimelineStep, ActionIn,
-    FactCommentIn,
+    FactCommentIn, TaxiConnectIn,
 )
 from app.services.audit import log_action
 from app.services.notify import notify_stage, ROLE_EMAILS, ROLE_TITLES
@@ -434,6 +434,43 @@ def get_notifications(request_id: int, db: Session = Depends(get_db),
                       .order_by(Notification.id)).all()
     return [{"id": r.id, "to_email": r.to_email, "subject": r.subject,
              "body": r.body, "send_status": r.send_status, "created_at": r.created_at} for r in rows]
+
+
+@router.post("/{request_id}/taxi/connect", response_model=RequestDetailOut)
+def connect_taxi_endpoint(request_id: int, data: TaxiConnectIn | None = None,
+                          db: Session = Depends(get_db),
+                          user: User = Depends(get_current_user)):
+    """Подключить корпоративное такси вручную — если сотрудник отказался при создании
+    заявки, а потом передумал."""
+    from datetime import date as _date
+    from app.services.employees import normalize_name
+    from app.services.taxi_access import connect_taxi
+
+    req = db.get(Request, request_id)
+    if req is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка не найдена")
+
+    # Право: сам командируемый или администратор. Остальным — нет: доступ к корпоративной
+    # оплате открывается на конкретного человека, и решать за него не должен никто.
+    is_traveler = normalize_name(req.employee_name) == normalize_name(user.full_name)
+    if not (is_traveler or user.role == Role.ADMIN):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Подключить такси может сам командируемый или администратор портала.")
+    if req.date_end < _date.today():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            "Командировка уже закончилась — подключать такси не к чему.")
+
+    if data and data.phone:
+        req.employee_phone = data.phone
+    req.taxi_wanted = True          # «подключить» и означает «теперь мне такси нужно»
+    result = connect_taxi(db, req, user)
+    db.commit()
+    db.refresh(req)
+    if result.get("status") == "ошибка":
+        # Заявку не рушим — отдаём карточку, в ней видна причина и кнопка «Повторить».
+        logging.getLogger("portal.requests").info(
+            "Ручное подключение такси по заявке %s не удалось", req.id)
+    return _request_detail(db, user, req)
 
 
 @router.post("/{request_id}/fact-comment")

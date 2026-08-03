@@ -129,6 +129,14 @@ class Request(Base):
     booking_fact: Mapped[dict | None] = mapped_column(JSON)
     fact_over_limit_comment: Mapped[str | None] = mapped_column(Text)        # пояснение по фактическому превышению
 
+    # --- Корпоративное такси (портал открывает доступ, заказ — в приложении Яндекс Go) ---
+    taxi_wanted: Mapped[bool] = mapped_column(Boolean, default=False)      # сотрудник попросил
+    taxi_user_id: Mapped[str | None] = mapped_column(String(64))           # он же в кабинете Яндекса
+    taxi_limit_id: Mapped[str | None] = mapped_column(String(64))
+    taxi_status: Mapped[str] = mapped_column(String(30), default="не требуется")
+    taxi_error: Mapped[str | None] = mapped_column(Text)                   # причина, понятная человеку
+    taxi_orders: Mapped[list | None] = mapped_column(JSON)                 # снимок поездок
+
     stage: Mapped[str] = mapped_column(String(50), default=Stage.DEPT_HEAD_REVIEW, index=True)
     returned_by_director: Mapped[bool] = mapped_column(Boolean, default=False)  # пометка «возвращена директором»
 

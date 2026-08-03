@@ -77,5 +77,129 @@ check("нет строки норм → самый строгий класс, а
 from app.services.seed import seed_limits
 seed_limits(db)
 
+print("\n--- 6. Подключение доступа ---")
+from datetime import date, timedelta
+from unittest.mock import patch
+from app.models.models import Request, Stage, User, Role
+from app.schemas.schemas import RequestCreateIn
+from app.api.requests import create_request
+from app.services.taxi_access import connect_taxi
+from fastapi import HTTPException
+
+hr = db.query(User).filter(User.email == "hr@medfarmu.ru").first()
+d1 = date.today() + timedelta(days=5); d2 = d1 + timedelta(days=3)
+created = []
+
+def _make(taxi=True, phone="8 (911) 034-34-81", who="Антипов Степан Александрович"):
+    out = create_request(RequestCreateIn(
+        employee_name=who, employee_phone=phone, payer="МФД",
+        destination_city="Казань", date_start=d1, date_end=d2,
+        purpose="Решение рабочих вопросов", trip_composition="билеты и отель",
+        transport_type="ж/д", transport_class="купе",
+        transport_cost=6000, accommodation_cost=5000, taxi_wanted=taxi), db, hr)
+    created.append(out["id"])
+    return db.get(Request, out["id"])
+
+settings.TAXI_ENABLED = True
+calls = {}
+def _fake_limit(title, classes, start, end):
+    calls["classes"], calls["start"], calls["end"] = classes, start, end
+    return "lim-1"
+def _fake_create_user(fullname, phone, email, limit_id):
+    calls["phone"], calls["limit"] = phone, limit_id
+    return "u-100"
+
+with patch("app.services.taxi_access.taxi.create_limit", _fake_limit), \
+     patch("app.services.taxi_access.taxi.find_user_by_phone", lambda p: None), \
+     patch("app.services.taxi_access.taxi.create_user", _fake_create_user):
+    r = _make()
+    connect_taxi(db, r, hr); db.commit()
+
+check("доступ подключён", r.taxi_status == "подключено", f"{r.taxi_status} / {r.taxi_error}")
+check("сотрудник записан", r.taxi_user_id == "u-100", r.taxi_user_id)
+check("телефон приведён к единому виду", calls.get("phone") == "+79110343481", calls.get("phone"))
+check("классы взяты по категории сотрудника", calls.get("classes") == ["econom"], str(calls.get("classes")))
+check("лимит выдан с запасом в сутки с каждой стороны",
+      calls.get("start") == d1 - timedelta(days=1) and calls.get("end") == d2 + timedelta(days=1),
+      f"{calls.get('start')} — {calls.get('end')}")
+
+calls.clear()
+with patch("app.services.taxi_access.taxi.create_limit", _fake_limit):
+    connect_taxi(db, r, hr); db.commit()
+check("повторное подключение не создаёт второй лимит", "classes" not in calls, str(calls))
+
+r2 = _make(taxi=False)
+connect_taxi(db, r2, hr); db.commit()
+check("не просил такси — ничего не делаем", r2.taxi_status == "не требуется", r2.taxi_status)
+
+r3 = _make(phone=None)
+connect_taxi(db, r3, hr); db.commit()
+check("нет телефона → понятная ошибка",
+      r3.taxi_status == "ошибка" and "телефон" in (r3.taxi_error or "").lower(),
+      f"{r3.taxi_status} / {r3.taxi_error}")
+
+from app.integrations.taxi_yandex import TaxiError, TaxiConflict
+r4 = _make()
+def _boom(*a, **k): raise TaxiError("кабинет недоступен")
+with patch("app.services.taxi_access.taxi.create_limit", _boom):
+    connect_taxi(db, r4, hr); db.commit()
+check("сбой Яндекса → ошибка в заявке, а не исключение наружу",
+      r4.taxi_status == "ошибка" and "кабинет недоступен" in (r4.taxi_error or ""),
+      f"{r4.taxi_status} / {r4.taxi_error}")
+
+# Занятый телефон обрабатывается ВНУТРИ create_user, поэтому подменяем не его, а самый
+# низ — сетевой вызов: иначе тест патчил бы ровно тот код, который проверяет.
+r5 = _make()
+def _fake_call(method, path, *, body=None, params="", idempotency=False):
+    if path == "/limit":
+        return {"id": "lim-9"}
+    if path == "/users/by_phone":
+        raise TaxiError("такого сотрудника в кабинете нет")
+    if path == "/users":
+        raise TaxiConflict({"message": "занято", "extra": {"conflict_user_id": "u-555"}})
+    raise AssertionError(f"неожиданный вызов {method} {path}")
+
+with patch("app.integrations.taxi_yandex._call", _fake_call):
+    connect_taxi(db, r5, hr); db.commit()
+check("телефон занят → берём существующего сотрудника",
+      r5.taxi_user_id == "u-555" and r5.taxi_status == "подключено",
+      f"{r5.taxi_user_id} / {r5.taxi_status} / {r5.taxi_error}")
+
+print("\n--- 6б. Кто может подключить вручную ---")
+from app.api.requests import connect_taxi_endpoint
+from app.schemas.schemas import TaxiConnectIn
+
+traveler = User(full_name="Антипов Степан Александрович", email="tmp.antipov@medfarmu.ru",
+                role=Role.EMPLOYEE, password_hash="x")
+db.add(traveler); db.commit()
+r6 = _make(taxi=False)
+
+def _fails(fn, code):
+    try:
+        fn(); return False
+    except HTTPException as exc:
+        return exc.status_code == code
+
+check("посторонний сотрудник не подключает чужое такси",
+      _fails(lambda: connect_taxi_endpoint(r6.id, TaxiConnectIn(phone="+79110343481"),
+                                           db, hr), 403))
+with patch("app.services.taxi_access.taxi.create_limit", _fake_limit), \
+     patch("app.services.taxi_access.taxi.find_user_by_phone", lambda p: None), \
+     patch("app.services.taxi_access.taxi.create_user", _fake_create_user):
+    connect_taxi_endpoint(r6.id, TaxiConnectIn(phone="+79110343481"), db, traveler)
+db.refresh(r6)
+check("командируемый подключает сам, отказ при создании не мешает",
+      r6.taxi_wanted is True and r6.taxi_status == "подключено",
+      f"{r6.taxi_wanted} / {r6.taxi_status}")
+
+r7 = _make(taxi=False)
+r7.date_end = date.today() - timedelta(days=1); db.commit()
+check("после окончания командировки подключать нечего",
+      _fails(lambda: connect_taxi_endpoint(r7.id, None, db, traveler), 422))
+db.query(User).filter(User.email == "tmp.antipov@medfarmu.ru").delete(synchronize_session=False)
+db.commit()
+
+settings.TAXI_ENABLED = False
+
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)
