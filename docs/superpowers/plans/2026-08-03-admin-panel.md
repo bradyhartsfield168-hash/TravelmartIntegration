@@ -24,7 +24,7 @@
 - Перезапуск портала делает только владелец. Для своих проверок поднимать сервер на свободном порту (8123/8124).
 - Сборка падает на неиспользуемом импорте (`noUnusedLocals` в `tsconfig`) — убирая элемент из разметки, убирайте и импорт.
 - Всплывающие сообщения — ТОЛЬКО через `AntdApp.useApp()` (`const { message } = AntdApp.useApp()`), статический `message` из antd не получает тему.
-- **Ветка работы: `feature/admin-panel` от `feature/limits-editing`** — и только после того, как та доведена до конца (нужны таблица `settings` и настройка `LIMITS_EDITORS`).
+- **Ветка работы: `feature/admin-panel` от `feature/ad-sso`.** Работа по лимитам завершена и влита в `feature/ad-sso` (коммит «merge: справочник с вкладками и редактируемые лимиты»), сама ветка `feature/limits-editing` удалена — таблица `settings` и настройка `LIMITS_EDITORS` уже на месте.
 - Коммит на задачу, тексты коммитов на русском.
 - Ничего из перечисленного в спеке разделом «Что НЕ входит» не делать: ни заведения учётных записей, ни паролей, ни переключателей домена и фоновых опросов, ни кнопки перезапуска.
 
@@ -50,19 +50,20 @@
 
 ### Task 0: Ветка и зелёный старт
 
-- [ ] **Шаг 1: убедиться, что работа-предшественник завершена**
+- [ ] **Шаг 1: убедиться, что работа-предшественник на месте**
 
 ```bash
 cd /c/TravelmartIntegration
-git log --oneline feature/limits-editing -8
+git checkout feature/ad-sso
+grep -n "LIMITS_EDITORS" backend/app/core/config.py
+grep -n "class Setting" backend/app/models/models.py
 ```
 
-Ожидается: в списке есть коммит про вкладки справочника и коммит про документацию (задачи 6 и 7 плана `2026-08-03-limits-editing.md`). Если их нет — **остановиться**: без таблицы `settings` и настройки `LIMITS_EDITORS` эта работа не соберётся.
+Ожидается: обе строки находятся. Если нет — **остановиться**: без таблицы `settings` и настройки `LIMITS_EDITORS` эта работа не соберётся.
 
 - [ ] **Шаг 2: создать ветку**
 
 ```bash
-git checkout feature/limits-editing
 git checkout -b feature/admin-panel
 ```
 
@@ -1040,11 +1041,18 @@ drop("EMAIL_ENABLED")
 
 check("не администратору состояние не отдаётся", fails(lambda: health(db, hr_user), 403))
 
-# 1С в тестах выключена — проверка связи должна честно сказать это, а не упасть
-res = check_1c(admin_user)
-check("проверка связи с 1С не роняет портал и отвечает понятно",
-      res["ok"] is False and "1С" in res["detail"], extra=str(res))
-check("не администратор связь с 1С не проверяет", fails(lambda: check_1c(hr_user), 403))
+# Проверка связи с 1С. Выключатель гасим НАСИЛЬНО на время проверки: в рабочем .env
+# стоит ONEC_ENABLED=true и адрес БОЕВОЙ базы зарплаты — тест не имеет права туда
+# ходить (в CLAUDE.md прямой запрет гонять зонды по боевой базе).
+was_onec = cfg.ONEC_ENABLED
+cfg.ONEC_ENABLED = False
+try:
+    res = check_1c(admin_user)
+    check("при выключенной 1С проверка честно говорит это, а не падает",
+          res["ok"] is False and "1С" in res["detail"], extra=str(res))
+    check("не администратор связь с 1С не проверяет", fails(lambda: check_1c(hr_user), 403))
+finally:
+    cfg.ONEC_ENABLED = was_onec
 ```
 
 - [ ] **Шаг 2: убедиться, что тест падает**
