@@ -199,7 +199,46 @@ check("после окончания командировки подключат
 db.query(User).filter(User.email == "tmp.antipov@medfarmu.ru").delete(synchronize_session=False)
 db.commit()
 
+print("\n--- 7. Поездки раскладываются по заявкам ---")
+from datetime import datetime
+from app.services.taxi_rides import spread_rides
+
+target = db.get(Request, created[0])
+target.taxi_user_id = "u-100"
+target.date_start = datetime.fromisoformat("2026-09-10T07:30:00+03:00").date()
+target.date_end = datetime.fromisoformat("2026-09-12T19:10:00+03:00").date()
+target.taxi_orders = None
+db.commit()
+
+touched = spread_rides(db, rides); db.commit(); db.refresh(target)
+check("заявка получила свои поездки", len(target.taxi_orders or []) == 2,
+      str(len(target.taxi_orders or [])))
+check("чужая поездка (другой сотрудник) не попала",
+      all(o["order_id"] != "99887766554433221100aabbccddeeff" for o in (target.taxi_orders or [])))
+check("у завершённой поездки видна стоимость",
+      any(o["cost"] == 540.0 for o in (target.taxi_orders or [])), str(target.taxi_orders))
+check("незавершённая поездка сохранена без стоимости",
+      any(o["cost"] is None for o in (target.taxi_orders or [])))
+check("затронута одна заявка", touched == 1, str(touched))
+
+before = json.dumps(target.taxi_orders, ensure_ascii=False, sort_keys=True)
+spread_rides(db, rides); db.commit(); db.refresh(target)
+check("повтор не задваивает поездки",
+      json.dumps(target.taxi_orders, ensure_ascii=False, sort_keys=True) == before)
+
 settings.TAXI_ENABLED = False
+
+# уборка тестовых заявок
+from app.models.models import Decision, AuditLog, Notification, FileRecord
+for rid in created:
+    for f in db.query(FileRecord).filter(FileRecord.request_id == rid).all():
+        Path(f.path).unlink(missing_ok=True); db.delete(f)
+    for m in (Decision, AuditLog, Notification):
+        db.query(m).filter(m.request_id == rid).delete()
+    r = db.get(Request, rid)
+    if r is not None: db.delete(r)
+db.commit()
+print(f"(тестовые заявки удалены: {created})")
 
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)

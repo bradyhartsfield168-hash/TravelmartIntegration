@@ -143,6 +143,28 @@ def _start_corteos_poller():
     threading.Thread(target=_loop, daemon=True, name="corteos-poller").start()
 
 
+# --- Фоновое чтение поездок на такси ---
+# Включается только при TAXI_ENABLED=true. Поток-демон: его сбой не роняет портал.
+@app.on_event("startup")
+def _start_taxi_poller():
+    from app.core.config import settings as _s
+    if not _s.TAXI_ENABLED:
+        return
+    import threading, time
+
+    def _loop():
+        from app.services.taxi_rides import poll_and_store
+        while True:
+            time.sleep(max(60, _s.TAXI_POLL_SECONDS))
+            try:
+                with SessionLocal() as db:
+                    poll_and_store(db)
+            except Exception:
+                log.exception("Опрос поездок на такси не удался")  # сервер не роняем
+
+    threading.Thread(target=_loop, daemon=True, name="taxi-poller").start()
+
+
 @app.get("/api/health")
 def health():
     """Проверка, что сервер жив. Заодно отдаёт признаки для страницы входа
