@@ -132,6 +132,7 @@ class Request(Base):
     # --- Корпоративное такси (портал открывает доступ, заказ — в приложении Яндекс Go) ---
     taxi_wanted: Mapped[bool] = mapped_column(Boolean, default=False)      # сотрудник попросил
     taxi_user_id: Mapped[str | None] = mapped_column(String(64))           # он же в кабинете Яндекса
+    taxi_org: Mapped[str | None] = mapped_column(String(20))               # кабинет: МФД / МФО
     taxi_limit_id: Mapped[str | None] = mapped_column(String(64))
     taxi_status: Mapped[str] = mapped_column(String(30), default="не требуется")
     taxi_error: Mapped[str | None] = mapped_column(Text)                   # причина, понятная человеку

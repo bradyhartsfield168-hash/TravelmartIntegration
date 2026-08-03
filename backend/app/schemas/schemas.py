@@ -4,7 +4,9 @@ from datetime import datetime, date
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 # Допустимые значения (см. CLAUDE.md разделы 1а и 2.1)
-PAYERS = {"МФД", "МФО", "ИП Бордей"}
+# Юр. лица компании. «ИП Бордей» — прежнее название GreenEmpire: из выбора оно убрано,
+# но на входе принимается, иначе перестали бы открываться и сохраняться старые заявки.
+PAYERS = {"МФД", "МФО", "GreenEmpire", "ИП Бордей"}
 TRIP_COMPOSITIONS = {"только билеты", "только отель", "билеты и отель"}
 
 
@@ -134,6 +136,7 @@ class RequestOut(BaseModel):
     needs_fact_explanation: bool = False
     # Корпоративное такси: попросил ли сотрудник, подключено ли, и совершённые поездки
     taxi_wanted: bool = False
+    taxi_org: str | None = None
     taxi_status: str = "не требуется"
     taxi_error: str | None = None
     taxi_orders: list | None = None

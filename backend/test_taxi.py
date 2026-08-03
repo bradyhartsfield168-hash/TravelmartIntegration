@@ -91,27 +91,31 @@ hr = db.query(User).filter(User.email == "hr@medfarmu.ru").first()
 d1 = date.today() + timedelta(days=5); d2 = d1 + timedelta(days=3)
 created = []
 
-def _make(taxi=True, phone="8 (911) 034-34-81", who="Антипов Степан Александрович"):
-    out = create_request(RequestCreateIn(
-        employee_name=who, employee_phone=phone, payer="МФД",
-        destination_city="Казань", date_start=d1, date_end=d2,
-        purpose="Решение рабочих вопросов", trip_composition="билеты и отель",
-        transport_type="ж/д", transport_class="купе",
-        transport_cost=6000, accommodation_cost=5000, taxi_wanted=taxi), db, hr)
-    created.append(out["id"])
+def _make(taxi=True, phone="8 (911) 034-34-81", who="Антипов Степан Александрович",
+          payer="МФД", keep=True):
+    fields = dict(employee_name=who, employee_phone=phone, payer=payer,
+                  destination_city="Казань", date_start=d1, date_end=d2,
+                  purpose="Решение рабочих вопросов", trip_composition="билеты и отель",
+                  transport_type="ж/д", transport_class="купе",
+                  transport_cost=6000, accommodation_cost=5000, taxi_wanted=taxi)
+    out = create_request(RequestCreateIn(**fields), db, hr)
+    if keep:
+        created.append(out["id"])
     return db.get(Request, out["id"])
 
 settings.TAXI_ENABLED = True
+settings.TAXI_TOKEN_MFD = "ключ-мфд"
+settings.TAXI_TOKEN_MFO = "ключ-мфо"
 calls = {}
-def _fake_limit(title, classes, start, end):
-    calls["classes"], calls["start"], calls["end"] = classes, start, end
+def _fake_limit(title, classes, start, end, org):
+    calls["classes"], calls["start"], calls["end"], calls["org"] = classes, start, end, org
     return "lim-1"
-def _fake_create_user(fullname, phone, email, limit_id):
-    calls["phone"], calls["limit"] = phone, limit_id
+def _fake_create_user(fullname, phone, email, limit_id, org):
+    calls["phone"], calls["limit"], calls["user_org"] = phone, limit_id, org
     return "u-100"
 
 with patch("app.services.taxi_access.taxi.create_limit", _fake_limit), \
-     patch("app.services.taxi_access.taxi.find_user_by_phone", lambda p: None), \
+     patch("app.services.taxi_access.taxi.find_user_by_phone", lambda p, o: None), \
      patch("app.services.taxi_access.taxi.create_user", _fake_create_user):
     r = _make()
     connect_taxi(db, r, hr); db.commit()
@@ -151,7 +155,7 @@ check("сбой Яндекса → ошибка в заявке, а не иск�
 # Занятый телефон обрабатывается ВНУТРИ create_user, поэтому подменяем не его, а самый
 # низ — сетевой вызов: иначе тест патчил бы ровно тот код, который проверяет.
 r5 = _make()
-def _fake_call(method, path, *, body=None, params="", idempotency=False):
+def _fake_call(method, path, org, *, body=None, params="", idempotency=False):
     if path == "/limit":
         return {"id": "lim-9"}
     if path == "/users/by_phone":
@@ -185,7 +189,7 @@ check("посторонний сотрудник не подключает чу�
       _fails(lambda: connect_taxi_endpoint(r6.id, TaxiConnectIn(phone="+79110343481"),
                                            db, hr), 403))
 with patch("app.services.taxi_access.taxi.create_limit", _fake_limit), \
-     patch("app.services.taxi_access.taxi.find_user_by_phone", lambda p: None), \
+     patch("app.services.taxi_access.taxi.find_user_by_phone", lambda p, o: None), \
      patch("app.services.taxi_access.taxi.create_user", _fake_create_user):
     connect_taxi_endpoint(r6.id, TaxiConnectIn(phone="+79110343481"), db, traveler)
 db.refresh(r6)
@@ -197,6 +201,52 @@ r7 = _make(taxi=False)
 r7.date_end = date.today() - timedelta(days=1); db.commit()
 check("после окончания командировки подключать нечего",
       _fails(lambda: connect_taxi_endpoint(r7.id, None, db, traveler), 422))
+traveler2 = traveler      # он же понадобится в блоке 6в — удаляем учётку в самом конце
+db.commit()
+
+print("\n--- 6в. Юр. лицо и доступность такси ---")
+
+# Кабинет запоминается в заявке — иначе поездки не разложить по кабинетам
+calls.clear()
+with patch("app.services.taxi_access.taxi.create_limit", _fake_limit), \
+     patch("app.services.taxi_access.taxi.find_user_by_phone", lambda p, o: None), \
+     patch("app.services.taxi_access.taxi.create_user", _fake_create_user):
+    r8 = _make()
+    connect_taxi(db, r8, hr); db.commit()
+check("ключ взят по юр. лицу заявки", calls.get("org") == "МФД", str(calls.get("org")))
+check("кабинет запомнен в заявке", r8.taxi_org == "МФД", str(r8.taxi_org))
+
+# GreenEmpire: такси недоступно
+r9 = _make(payer="GreenEmpire", taxi=False)
+r9.taxi_wanted = True; db.commit()          # как будто юр. лицо поменяли после согласования
+connect_taxi(db, r9, hr); db.commit()
+check("GreenEmpire → такси не подключается",
+      r9.taxi_status == "ошибка" and "GreenEmpire" in (r9.taxi_error or ""),
+      f"{r9.taxi_status} / {r9.taxi_error}")
+check("GreenEmpire → кабинет не запомнен", r9.taxi_org is None, str(r9.taxi_org))
+
+# Пустое юр. лицо
+r10 = _make(payer=None, taxi=False)
+r10.taxi_wanted = True; db.commit()
+connect_taxi(db, r10, hr); db.commit()
+check("без юр. лица такси не подключается",
+      r10.taxi_status == "ошибка" and "юридическое лицо" in (r10.taxi_error or "").lower(),
+      f"{r10.taxi_status} / {r10.taxi_error}")
+
+# Создание заявки: GreenEmpire + такси = отказ; GreenEmpire без такси — обычная заявка
+check("заявка GreenEmpire с такси не создаётся",
+      _fails(lambda: _make(payer="GreenEmpire", taxi=True, keep=False), 422))
+r11 = _make(payer="GreenEmpire", taxi=False)
+check("заявка GreenEmpire без такси создаётся", r11.id is not None)
+
+# Кнопка «Подключить» по заявке GreenEmpire — отказ
+check("кнопка «Подключить» по GreenEmpire отказывает",
+      _fails(lambda: connect_taxi_endpoint(r11.id, TaxiConnectIn(phone="+79110343481"),
+                                           db, traveler2), 422))
+
+# Старое значение «ИП Бордей» по-прежнему принимается
+r12 = _make(payer="ИП Бордей", taxi=False)
+check("старое «ИП Бордей» в заявке принимается", r12.payer == "ИП Бордей", str(r12.payer))
 db.query(User).filter(User.email == "tmp.antipov@medfarmu.ru").delete(synchronize_session=False)
 db.commit()
 
