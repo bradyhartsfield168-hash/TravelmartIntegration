@@ -11,6 +11,7 @@ import {
 } from '../api'
 import { OVERALL_TAG, overallColor, LINE_TAG, lineColor } from '../limits-ui'
 import { PROVIDER } from '../provider'
+import TaxiBlock from '../components/TaxiBlock'
 
 const statusColor: Record<string, string> = {
   'В процессе': 'blue',
@@ -532,6 +533,12 @@ export default function RequestDetailPage() {
                 ]} />
             </Card>
           )}
+
+          <TaxiBlock requestId={req.id} status={req.taxi_status} error={req.taxi_error}
+            rides={req.taxi_orders} onChanged={load}
+            canConnect={
+              (req.employee_name === me?.full_name || me?.role === 'admin')
+              && new Date(req.date_end) >= new Date(new Date().toDateString())} />
 
           {!isEmployee && <Tabs
             items={[

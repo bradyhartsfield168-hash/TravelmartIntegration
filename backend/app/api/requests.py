@@ -54,6 +54,8 @@ def _request_out(req: Request) -> dict:
         "booking_fact": req.booking_fact,
         "fact_over_limit_comment": req.fact_over_limit_comment,
         "needs_fact_explanation": _needs_fact_explanation(req),
+        "taxi_wanted": req.taxi_wanted, "taxi_status": req.taxi_status,
+        "taxi_error": req.taxi_error, "taxi_orders": req.taxi_orders,
         "created_at": req.created_at, "updated_at": req.updated_at,
     }
 
