@@ -127,5 +127,22 @@ for model in (Decision, AuditLog, Notification):
     db.query(model).filter(model.request_id == req.id).delete()
 db.delete(req); db.commit()
 
+print("\n--- 6. Право правки лимитов ---")
+from app.core.config import settings as cfg
+from app.services.limits import can_edit_limits
+
+hr_user = db.query(User).filter(User.email == "hr@medfarmu.ru").first()
+check("генеральный директор правит", can_edit_limits(director) is True)
+check("HR не правит", can_edit_limits(hr_user) is False)
+
+admin_user = db.query(User).filter(User.role == Role.ADMIN).first()
+check("администратор правит", can_edit_limits(admin_user) is True)
+
+cfg.LIMITS_EDITORS = "  HR@Medfarmu.RU , someone@medfarmu.ru "
+check("почта из настройки правит (регистр и пробелы не мешают)",
+      can_edit_limits(hr_user) is True)
+cfg.LIMITS_EDITORS = ""
+check("настройку очистили — право пропало", can_edit_limits(hr_user) is False)
+
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)

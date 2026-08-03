@@ -212,3 +212,21 @@ OVERALL_TITLES = {
     "insufficient": "Недостаточно данных — проверьте вручную",
     "not_checked": "Не проверяется",
 }
+
+
+def can_edit_limits(user) -> bool:
+    """Кто вправе менять нормы: генеральный директор, администратор портала и те,
+    кого владелец назвал в настройке LIMITS_EDITORS (сегодня — административный отдел).
+
+    Проверка живёт на сервере. Признак, который эндпоинт отдаёт браузеру, — удобство,
+    чтобы не рисовать активные поля зря, а не защита.
+    """
+    from app.core.config import settings, split_list
+    from app.models.models import Role
+
+    if user is None:
+        return False
+    if user.role in (Role.DIRECTOR, Role.ADMIN):
+        return True
+    allowed = {e.lower() for e in split_list(settings.LIMITS_EDITORS)}
+    return (user.email or "").strip().lower() in allowed
