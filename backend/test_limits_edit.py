@@ -144,5 +144,76 @@ check("почта из настройки правит (регистр и про
 cfg.LIMITS_EDITORS = ""
 check("настройку очистили — право пропало", can_edit_limits(hr_user) is False)
 
+print("\n--- 7. Эндпоинты чтения и сохранения ---")
+from fastapi import HTTPException
+from pydantic import ValidationError
+from app.api.limits import get_limits, save_limits
+from app.schemas.schemas import LimitsIn, LimitRuleIn
+
+def _payload(**over):
+    rules = []
+    for cat in (Employee.CAT_MANAGEMENT, Employee.CAT_LEAD, Employee.CAT_STAFF):
+        r = db.get(LimitRule, cat)
+        rules.append(LimitRuleIn(category=cat, air_max=r.air_max, rail_max=r.rail_max,
+                                 hotel_msk=r.hotel_msk, hotel_region=r.hotel_region,
+                                 spb_rail=r.spb_rail))
+    data = LimitsIn(per_diem=700, rules=rules)
+    for key, value in over.items():
+        if key == "per_diem": data.per_diem = value
+        else: setattr(data.rules[2], key, value)   # третья строка — staff
+    return data
+
+def _fails(fn, code):
+    try:
+        fn(); return False
+    except HTTPException as exc:
+        return exc.status_code == code
+
+view = get_limits(db, director)
+check("чтение отдаёт четыре строки (с генеральным директором)", len(view["rules"]) == 4,
+      extra=str(len(view["rules"])))
+check("первая строка — генеральный директор, не редактируется",
+      view["rules"][0]["category"] == Employee.CAT_GENDIR and view["rules"][0]["checked"] is False)
+check("директору отдан признак «можно править»", view["editable"] is True)
+check("HR отдан признак «нельзя править»", get_limits(db, hr_user)["editable"] is False)
+check("списки классов пришли", "эконом" in view["air_classes"] and "купе" in view["rail_classes"])
+
+check("без права — 403", _fails(lambda: save_limits(_payload(), db, hr_user), 403))
+check("неизвестный класс — 422",
+      _fails(lambda: save_limits(_payload(rail_max="Эконом+"), db, director), 422))
+
+# Отрицательную сумму отсекает схема при разборе тела запроса. Проверяем это ЧЕСТНО —
+# через разбор словаря, а не через готовый объект: у pydantic v2 присваивание полю
+# уже созданной модели по умолчанию не проверяется, и «проверка» вышла бы фиктивной.
+def _bad_body():
+    body = _payload().model_dump()
+    body["rules"][2]["hotel_region"] = -1
+    LimitsIn.model_validate(body)
+try:
+    _bad_body(); passed = False
+except ValidationError:
+    passed = True
+check("отрицательная сумма отклонена схемой", passed)
+check("после отказов в базе ничего не изменилось",
+      db.get(LimitRule, Employee.CAT_STAFF).rail_max == "купе")
+
+save_limits(_payload(hotel_region=9000, per_diem=750), db, director); db.commit()
+check("сохранение применилось", db.get(LimitRule, Employee.CAT_STAFF).hotel_region == 9000)
+check("суточные сохранились", per_diem(db) == 750)
+check("кто и когда — записано", db.get(LimitRule, Employee.CAT_STAFF).updated_by == director.full_name)
+rows = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(5).all()
+check("в журнале видно, что было и что стало",
+      any("6 100" in (r.details or "") and "9 000" in (r.details or "") for r in rows),
+      extra=str([r.details for r in rows]))
+
+after = db.query(AuditLog).count()
+save_limits(_payload(hotel_region=9000, per_diem=750), db, director); db.commit()
+check("повторное сохранение без изменений журнал не засоряет",
+      db.query(AuditLog).count() == after)
+
+# вернули как было
+save_limits(_payload(hotel_region=6100, per_diem=700), db, director); db.commit()
+check("вернули прежние значения", db.get(LimitRule, Employee.CAT_STAFF).hotel_region == 6100)
+
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)
