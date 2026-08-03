@@ -24,6 +24,10 @@ def check(name, cond, extra=""):
 
 db = SessionLocal()
 director = db.query(User).filter(User.email == "nikolay.bordey@medfarmu.ru").first()
+# Заявки заводим от HR: заявка, созданная директором, теперь проходит согласование
+# целиком и сразу оформляется (см. test_autoapprove.py) — здесь нужна обычная,
+# ещё не согласованная заявка.
+creator = db.query(User).filter(User.email == "hr@medfarmu.ru").first()
 d1 = date.today() + timedelta(days=9); d2 = d1 + timedelta(days=2)
 created = []
 
@@ -41,7 +45,7 @@ def _mk(stage=Stage.DEPT_HEAD_REVIEW, employee_name="Виноградов Але
         purpose="Решение рабочих вопросов", trip_composition="билеты и отель",
         transport_type="ж/д", transport_class=transport_class,
         transport_cost=6000, accommodation_cost=5000)
-    out = create_request(data, db, director); created.append(out["id"])
+    out = create_request(data, db, creator); created.append(out["id"])
     r = db.get(Request, out["id"]); r.stage = stage; db.commit()
     return r
 

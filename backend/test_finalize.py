@@ -33,7 +33,11 @@ def _mk(name="Антипов Степан Александрович", payer="М
         date_start=d1, date_end=d2, purpose="Решение рабочих вопросов",
         trip_composition="билеты и отель", transport_type="ж/д", transport_class="купе",
         accommodation_cost=5000)
-    out = create_request(data, db, director); created.append(out["id"])
+    # Создаём от HR: заявка, созданная директором, теперь проходит согласование целиком
+    # и оформляется сама (см. test_autoapprove.py), а здесь нужна ещё не оформленная —
+    # её этап ниже выставляется вручную.
+    hr_creator = db.query(User).filter(User.email == "hr@medfarmu.ru").first()
+    out = create_request(data, db, hr_creator); created.append(out["id"])
     r = db.get(Request, out["id"]); r.stage = Stage.OFFICE_MANAGER; db.commit()
     return r
 
