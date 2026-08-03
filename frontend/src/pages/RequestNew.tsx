@@ -132,27 +132,25 @@ export default function RequestNew() {
               <Input placeholder="Антипов Степан Александрович" disabled={isEmployee} />
             </Form.Item>
           </Col>
-          <Col span={12}>
-            <Form.Item noStyle shouldUpdate={(a, b) => a.taxi_wanted !== b.taxi_wanted}>
-              {({ getFieldValue }) => (
-                <Form.Item name="employee_phone" label="Телефон"
-                  extra={getFieldValue('taxi_wanted')
-                    ? 'Укажите номер, на котором установлен Яндекс Go — на него подключится корпоративная оплата.'
-                    : undefined}
-                  rules={getFieldValue('taxi_wanted')
-                    ? [{ required: true, message: 'Для корпоративного такси нужен номер телефона' }]
-                    : []}>
-                  <Input placeholder="+7..." />
-                </Form.Item>
-              )}
-            </Form.Item>
-          </Col>
-        </Row>
-        <Row gutter={16}>
-          <Col span={12}>
+          <Col span={6}>
             <Form.Item name="taxi_wanted" valuePropName="checked" label="Корпоративное такси"
               tooltip="Портал откроет вам корпоративную оплату в приложении Яндекс Go на даты командировки. Машину закажете сами в приложении. Если сейчас откажетесь — сможете подключить позже в карточке заявки.">
               <Switch checkedChildren="нужно" unCheckedChildren="не нужно" />
+            </Form.Item>
+          </Col>
+          <Col span={6}>
+            {/* Телефон нужен ТОЛЬКО для такси: в остальном он лишь контактная строка
+                в письмах. Поэтому поле появляется вместе с переключателем, а не висит
+                у всех. Подпись — в подсказке у ярлыка, а не под полем: текст под полем
+                растягивал колонку и сбивал выравнивание соседних полей по низу. */}
+            <Form.Item noStyle shouldUpdate={(a, b) => a.taxi_wanted !== b.taxi_wanted}>
+              {({ getFieldValue }) => getFieldValue('taxi_wanted') ? (
+                <Form.Item name="employee_phone" label="Телефон"
+                  tooltip="Номер, на котором установлен Яндекс Go — на него подключится корпоративная оплата"
+                  rules={[{ required: true, message: 'Для корпоративного такси нужен номер телефона' }]}>
+                  <Input placeholder="+7..." />
+                </Form.Item>
+              ) : null}
             </Form.Item>
           </Col>
         </Row>
