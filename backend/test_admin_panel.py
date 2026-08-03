@@ -54,6 +54,10 @@ put("EMAIL_ENABLED", "false")
 check("«false» в базе читается как выключено", appsettings.get_bool(db, "EMAIL_ENABLED") is False)
 drop("EMAIL_ENABLED")
 
+check("значение выключателя из .env читается строкой «true»/«false» (не Python «True»/«False»)",
+      appsettings.env_value("EMAIL_ENABLED") == ("true" if cfg.EMAIL_ENABLED else "false"),
+      extra=appsettings.env_value("EMAIL_ENABLED"))
+
 print("\n--- 2. Проверка значений ---")
 def bad(key, raw):
     try:
@@ -124,12 +128,25 @@ class _FakeRequest:
     client = type("C", (), {"host": "127.0.0.1"})()
 
 director = db.query(User).filter(User.email == "nikolay.bordey@medfarmu.ru").first()
-director.last_login_at = None
-db.commit()
-login(LoginIn(email="nikolay.bordey@medfarmu.ru", password="test123456"), _FakeRequest(), db)
-db.refresh(director)
-check("после входа записано время последнего входа", director.last_login_at is not None,
-      extra=str(director.last_login_at))
+# Настоящий вход директора идёт через домен (учётка заперта с июня 2025, живёт
+# только через дверь-переход) — гонять его сюда через локальный пароль нельзя:
+# при AD_LOGIN_ENABLED=true это был бы настоящий неверный bind по его доменной
+# учётке. Поэтому на время проверки ДУШИМ переключатель (тот же приём, что
+# ниже в блоке 7 для ONEC_ENABLED) и восстанавливаем и его, и last_login_at.
+was_ad = cfg.AD_LOGIN_ENABLED
+login_before = director.last_login_at
+cfg.AD_LOGIN_ENABLED = False
+try:
+    director.last_login_at = None
+    db.commit()
+    login(LoginIn(email="nikolay.bordey@medfarmu.ru", password="test123456"), _FakeRequest(), db)
+    db.refresh(director)
+    check("после входа записано время последнего входа", director.last_login_at is not None,
+          extra=str(director.last_login_at))
+finally:
+    cfg.AD_LOGIN_ENABLED = was_ad
+    director.last_login_at = login_before
+    db.commit()
 
 print("\n--- 5. Люди и роли ---")
 from fastapi import HTTPException
@@ -238,6 +255,8 @@ try:
     check("значение без строки в базе помечено как «из файла»", titul["from_env"] is True)
     check("нередактируемые выключатели показаны справочно",
           any(f["key"] == "AD_LOGIN_ENABLED" for f in view["readonly"]))
+    check("третья дверь входа (переход с корпоративного портала) тоже показана",
+          any(f["key"] == "PORTAL_HANDOFF_SECRET" for f in view["readonly"]))
     check("не администратору настройки не отдаются",
           fails(lambda: get_settings(db, hr_user), 403))
 
@@ -258,6 +277,33 @@ try:
                   db, admin_user); db.commit()
     check("повторное сохранение того же значения журнал не засоряет",
           db.query(AuditLog).count() == after)
+
+    # Выключатель, включённый в .env (не тот же самый EMAIL_ENABLED=false из
+    # рабочего файла, поэтому душим cfg на время проверки): значение на экране
+    # должно читаться строкой «true», а не Python-строкой «True» — иначе
+    # переключение тумблера выключить-включить обратно шлёт "true" против
+    # прежнего "True" и засоряет журнал изменением, которого не было.
+    was_email_enabled = cfg.EMAIL_ENABLED
+    cfg.EMAIL_ENABLED = True
+    try:
+        drop("EMAIL_ENABLED")
+        shown = [f for f in get_settings(db, admin_user)["editable"]
+                 if f["key"] == "EMAIL_ENABLED"][0]["value"]
+        check("включённый в .env выключатель на экране читается как «true», не «True»",
+              shown == "true", extra=shown)
+
+        # На экране тумблер щёлкают туда-обратно в браузере (выключить → включить)
+        # ДО нажатия «Сохранить» — на сервер уходит один PUT с итоговым значением,
+        # равным тому, что уже было. Здесь это и моделируем: одно сохранение того
+        # же «true», которое уже стоит в .env.
+        before_toggle = db.query(AuditLog).count()
+        save_settings(SettingsIn(items=[SettingIn(key="EMAIL_ENABLED", value="true")]),
+                      db, admin_user); db.commit()
+        check("выключить-и-включить обратно выключатель журнал не засоряет",
+              db.query(AuditLog).count() == before_toggle)
+    finally:
+        cfg.EMAIL_ENABLED = was_email_enabled
+        drop("EMAIL_ENABLED")
 
     check("ключ вне белого списка отклонён",
           fails(lambda: save_settings(
