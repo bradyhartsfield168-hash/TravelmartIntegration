@@ -26,14 +26,18 @@ def _as_dict(ride: taxi.TaxiRide) -> dict:
             "tariff": ride.tariff, "status": ride.status, "cost": ride.cost}
 
 
-def spread_rides(db: Session, rides: list[taxi.TaxiRide]) -> int:
-    """Раскладывает поездки по заявкам. Возвращает число изменённых заявок.
+def spread_rides(db: Session, rides: list[taxi.TaxiRide], org: str) -> int:
+    """Раскладывает поездки ОДНОГО кабинета по заявкам. Возвращает число изменённых заявок.
 
-    Поездка попадает в заявку, если совпал сотрудник И дата поездки укладывается в срок
-    командировки (с тем же запасом в сутки, что и у выданного доступа). Поездка, не нашедшая
-    заявки, пропускается МОЛЧА: у сотрудников бывают и некомандировочные поездки.
+    Поездка попадает в заявку, если совпал кабинет, совпал сотрудник И дата поездки
+    укладывается в срок командировки (с тем же запасом в сутки, что и у выданного доступа).
+    Кабинет сверяем обязательно: идентификатор сотрудника у Яндекса свой в каждом кабинете,
+    и без этой проверки поездка сотрудника МФО приклеилась бы к заявке МФД при совпадении
+    номера и дат. Поездка, не нашедшая заявки, пропускается МОЛЧА: у сотрудников бывают
+    и некомандировочные поездки.
     """
-    candidates = db.scalars(select(Request).where(Request.taxi_user_id.isnot(None))).all()
+    candidates = db.scalars(select(Request).where(
+        Request.taxi_user_id.isnot(None), Request.taxi_org == org)).all()
     touched = 0
     for req in candidates:
         window_start = req.date_start - MARGIN
@@ -79,13 +83,19 @@ def spread_rides(db: Session, rides: list[taxi.TaxiRide]) -> int:
 
 
 def poll_and_store(db: Session) -> int:
-    """Один проход опроса: поездки компании за последние сутки → в заявки."""
+    """Один проход опроса: поездки за последние сутки из КАЖДОГО кабинета → в заявки.
+
+    Кабинет без заполненного ключа пропускается молча — это не сбой, а «ещё не подключили».
+    """
     till = datetime.now().astimezone()
     since = till - timedelta(days=1)
-    rides = taxi.list_rides(since, till)
-    if not rides:
-        return 0
-    touched = spread_rides(db, rides)
+    touched = 0
+    for org in taxi.TAXI_ORGS:
+        if taxi.token_for(org) is None:
+            continue
+        rides = taxi.list_rides(since, till, org)
+        if rides:
+            touched += spread_rides(db, rides, org)
     if touched:
         db.commit()
     return touched

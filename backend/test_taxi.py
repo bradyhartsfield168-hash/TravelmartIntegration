@@ -256,12 +256,13 @@ from app.services.taxi_rides import spread_rides
 
 target = db.get(Request, created[0])
 target.taxi_user_id = "u-100"
+target.taxi_org = "МФД"
 target.date_start = datetime.fromisoformat("2026-09-10T07:30:00+03:00").date()
 target.date_end = datetime.fromisoformat("2026-09-12T19:10:00+03:00").date()
 target.taxi_orders = None
 db.commit()
 
-touched = spread_rides(db, rides); db.commit(); db.refresh(target)
+touched = spread_rides(db, rides, "МФД"); db.commit(); db.refresh(target)
 check("заявка получила свои поездки", len(target.taxi_orders or []) == 2,
       str(len(target.taxi_orders or [])))
 check("чужая поездка (другой сотрудник) не попала",
@@ -273,9 +274,30 @@ check("незавершённая поездка сохранена без ст�
 check("затронута одна заявка", touched == 1, str(touched))
 
 before = json.dumps(target.taxi_orders, ensure_ascii=False, sort_keys=True)
-spread_rides(db, rides); db.commit(); db.refresh(target)
+spread_rides(db, rides, "МФД"); db.commit(); db.refresh(target)
 check("повтор не задваивает поездки",
       json.dumps(target.taxi_orders, ensure_ascii=False, sort_keys=True) == before)
+
+# Поездка из ДРУГОГО кабинета не должна приклеиться: идентификатор сотрудника у Яндекса
+# свой в каждом кабинете, и «u-100» в МФО — это не тот же человек, что «u-100» в МФД.
+target.taxi_orders = None; db.commit()
+touched_other = spread_rides(db, rides, "МФО"); db.commit(); db.refresh(target)
+check("поездка из чужого кабинета не приклеилась к заявке",
+      not target.taxi_orders and touched_other == 0,
+      f"{touched_other} / {target.taxi_orders}")
+spread_rides(db, rides, "МФД"); db.commit()
+
+# Кабинет без заполненного ключа опрос пропускает молча, второй при этом опрашивается.
+from app.services.taxi_rides import poll_and_store
+asked = []
+def _spy_rides(since, till, org):
+    asked.append(org)
+    return []
+settings.TAXI_TOKEN_MFO = ""          # ключ второго кабинета не задан
+with patch("app.services.taxi_rides.taxi.list_rides", _spy_rides):
+    poll_and_store(db)
+check("опрошен только кабинет с ключом", asked == ["МФД"], str(asked))
+settings.TAXI_TOKEN_MFO = "ключ-мфо"
 
 settings.TAXI_ENABLED = False
 
