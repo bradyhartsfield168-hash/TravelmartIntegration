@@ -176,3 +176,8 @@ class LimitsIn(BaseModel):
     """
     per_diem: int = Field(ge=0, le=100_000)
     rules: list[LimitRuleIn]
+
+
+class RoleIn(BaseModel):
+    """Новая роль учётной записи (экран «Администрирование → Люди»)."""
+    role: str

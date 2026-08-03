@@ -131,5 +131,50 @@ db.refresh(director)
 check("после входа записано время последнего входа", director.last_login_at is not None,
       extra=str(director.last_login_at))
 
+print("\n--- 5. Люди и роли ---")
+from fastapi import HTTPException
+from app.api.admin import list_users, change_role
+from app.schemas.schemas import RoleIn
+from app.models.models import AuditLog
+
+admin_user = db.query(User).filter(User.role == Role.ADMIN).first()
+
+def fails(fn, code):
+    try:
+        fn(); return False
+    except HTTPException as exc:
+        return exc.status_code == code
+
+view = list_users(db, admin_user)
+check("список учётных записей не пуст", len(view["rows"]) > 0)
+row = [r for r in view["rows"] if r["email"] == "hr@medfarmu.ru"][0]
+check("в строке есть роль и её человеческое название",
+      row["role"] == Role.HR and row["role_title"] == Role.TITLES[Role.HR])
+check("в строке видно, нашлась ли карточка в справочнике 1С", "in_directory" in row)
+check("список допустимых ролей отдан вместе с людьми",
+      len(view["roles"]) == len(Role.ALL))
+check("не администратору список не отдаётся",
+      fails(lambda: list_users(db, hr_user), 403))
+
+before = db.query(AuditLog).count()
+change_role(row["id"], RoleIn(role=Role.OFFICE_MANAGER), db, admin_user); db.commit()
+check("роль сменилась", db.get(User, row["id"]).role == Role.OFFICE_MANAGER)
+entry = db.query(AuditLog).order_by(AuditLog.id.desc()).first()
+check("в журнале видно прежнюю и новую роль",
+      "HR-отдел" in (entry.details or "") and "Офис-менеджер" in (entry.details or ""),
+      extra=entry.details)
+change_role(row["id"], RoleIn(role=Role.HR), db, admin_user); db.commit()
+
+after = db.query(AuditLog).count()
+change_role(row["id"], RoleIn(role=Role.HR), db, admin_user); db.commit()
+check("роль не изменилась — журнал не засоряется", db.query(AuditLog).count() == after)
+
+check("неизвестная роль отклонена",
+      fails(lambda: change_role(row["id"], RoleIn(role="начальник"), db, admin_user), 422))
+check("не администратор роль не меняет",
+      fails(lambda: change_role(row["id"], RoleIn(role=Role.ADMIN), db, hr_user), 403))
+check("последний администратор не может разжаловать сам себя",
+      fails(lambda: change_role(admin_user.id, RoleIn(role=Role.EMPLOYEE), db, admin_user), 422))
+
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)
