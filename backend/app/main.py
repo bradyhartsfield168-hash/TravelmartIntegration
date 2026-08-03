@@ -53,11 +53,12 @@ with engine.connect() as _conn:
 
 # Заводим штатных пользователей (регистрации в сервисе нет — см. services/seed.py)
 from app.models.db import SessionLocal  # noqa: E402
-from app.services.seed import seed_users, seed_employees  # noqa: E402
+from app.services.seed import seed_users, seed_employees, seed_limits  # noqa: E402
 
 with SessionLocal() as _db:
     seed_users(_db)
     seed_employees(_db)  # справочник сотрудников из выгрузок 1С (если пуст)
+    seed_limits(_db)     # нормы командировочных расходов и суточные (если пусты)
 
 app = FastAPI(
     title="Сервис согласования командировок",

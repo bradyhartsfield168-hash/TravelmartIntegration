@@ -37,22 +37,30 @@ def _class_line(item: str, raw: str, rank_table: dict, ceiling: str) -> dict:
 AIR_RANK = {"эконом": 1, "комфорт": 2, "бизнес": 3}
 RAIL_RANK = {"плацкарт": 1, "сидячий": 1, "купе": 2, "св": 3, "люкс": 3}
 
-# Нормы по категориям
-LIMITS = {
-    Employee.CAT_GENDIR: None,  # по факту
+# Нормы «как было в коде» — ими таблица заполняется при первом старте (services/seed.py)
+# и они же служат запасом, если значение в базе испорчено. Генерального директора здесь
+# нет: его командировки не проверяются.
+DEFAULT_RULES = {
     Employee.CAT_MANAGEMENT: {
         "air_max": "эконом", "rail_max": "св",
-        "hotel": {"msk": 10000, "region": 8000}, "spb_rail": 13200,
+        "hotel_msk": 10000, "hotel_region": 8000, "spb_rail": 13200,
     },
     Employee.CAT_LEAD: {
         "air_max": "эконом", "rail_max": "св",
-        "hotel": {"msk": 10000, "region": 8000}, "spb_rail": 11000,
+        "hotel_msk": 10000, "hotel_region": 8000, "spb_rail": 11000,
     },
     Employee.CAT_STAFF: {
         "air_max": "эконом", "rail_max": "купе",
-        "hotel": {"msk": 7600, "region": 6100}, "spb_rail": None,
+        "hotel_msk": 7600, "hotel_region": 6100, "spb_rail": None,
     },
 }
+DEFAULT_PER_DIEM = 700   # суточные по РФ; заграница (2500 ₽) отложена — нет образца билета
+
+# Временный мостик: check_limits ещё читает нормы отсюда (переезд на базу — следующим шагом).
+LIMITS = {Employee.CAT_GENDIR: None, **{
+    k: {"air_max": v["air_max"], "rail_max": v["rail_max"],
+        "hotel": {"msk": v["hotel_msk"], "region": v["hotel_region"]},
+        "spb_rail": v["spb_rail"]} for k, v in DEFAULT_RULES.items()}}
 
 MOSCOW_NAMES = {"москва", "moscow", "г. москва", "г москва"}
 SPB_NAMES = {"санкт-петербург", "спб", "санкт петербург", "petersburg", "saint petersburg", "с-пб"}
