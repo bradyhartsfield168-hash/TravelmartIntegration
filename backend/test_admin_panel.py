@@ -115,5 +115,21 @@ check("почта из списка в базе даёт право правки
 drop("LIMITS_EDITORS")
 check("список убрали — право пропало", can_edit_limits(db, hr_user) is False)
 
+print("\n--- 4. Последний вход ---")
+from app.api.auth import login
+from app.schemas.schemas import LoginIn
+
+class _FakeRequest:
+    """Заглушка запроса: эндпоинту нужен только адрес обратившегося."""
+    client = type("C", (), {"host": "127.0.0.1"})()
+
+director = db.query(User).filter(User.email == "nikolay.bordey@medfarmu.ru").first()
+director.last_login_at = None
+db.commit()
+login(LoginIn(email="nikolay.bordey@medfarmu.ru", password="test123456"), _FakeRequest(), db)
+db.refresh(director)
+check("после входа записано время последнего входа", director.last_login_at is not None,
+      extra=str(director.last_login_at))
+
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)

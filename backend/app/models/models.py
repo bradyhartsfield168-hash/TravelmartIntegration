@@ -81,6 +81,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(200))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # Когда человек последний раз входил — колонка на экране «Администрирование → Люди».
+    # Пусто = не входил ни разу с тех пор, как учёт ведётся.
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Request(Base):

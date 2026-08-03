@@ -2,6 +2,7 @@
 пользователей заводят централизованно (в будущем — через Active Directory, Фаза 5;
 сейчас — автоматически при старте сервера, см. services/seed.py)."""
 import logging
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
@@ -30,6 +31,17 @@ def _user_out(user: User) -> UserOut:
         id=user.id, full_name=user.full_name, email=user.email,
         role=user.role, role_title=Role.TITLES.get(user.role, user.role),
     )
+
+
+def _touch_login(db: Session, user: User) -> None:
+    """Отметка «последний вход» — колонка на экране «Администрирование → Люди».
+
+    Отдельной функцией, потому что дверей входа три (пароль, домен, переход
+    с корпоративного портала), и забыть одну из них — значит получить экран,
+    который врёт про половину людей.
+    """
+    user.last_login_at = datetime.utcnow()
+    db.commit()
 
 
 @router.post("/login", response_model=TokenOut)
@@ -75,6 +87,7 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
         if not user.is_active:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
         db.commit(); db.refresh(user)
+        _touch_login(db, user)
         return TokenOut(access_token=create_token(user), user=_user_out(user))
 
     # Вход не через домен работает, пока AD не включён (переходный период).
@@ -84,6 +97,7 @@ def login(data: LoginIn, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Неверная почта или пароль")
     if not user.is_active:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
+    _touch_login(db, user)
     return TokenOut(access_token=create_token(user), user=_user_out(user))
 
 
@@ -124,6 +138,7 @@ def sso_login(request: Request, db: Session = Depends(get_db)):
     if not user.is_active:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Учётная запись отключена")
     db.commit(); db.refresh(user)
+    _touch_login(db, user)
     return TokenOut(access_token=create_token(user), user=_user_out(user))
 
 
@@ -235,6 +250,7 @@ def handoff_login(token: str, request: Request, db: Session = Depends(get_db)):
     log_action(db, "Вход с корпоративного портала",
                f"{subject.username}, способ: {subject.via}, адрес: {client_ip}", None, user)
     db.commit(); db.refresh(user)
+    _touch_login(db, user)
 
     # Сессию отдаём через «решётку» в адресе: она не уходит на сервер и не оседает
     # в журналах веб-сервера, в отличие от обычных параметров ссылки.
