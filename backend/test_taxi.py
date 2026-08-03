@@ -49,8 +49,9 @@ check("сотрудник у поездки известен", all(r.user_id for
 print("\n--- 4. При выключенном такси в сеть не ходим ---")
 from app.integrations import taxi_yandex
 settings.TAXI_ENABLED = False
-check("поиск по телефону возвращает «ничего»", taxi_yandex.find_user_by_phone("+79110343481") is None)
-check("список поездок пуст", taxi_yandex.list_rides(None, None) == [])
+check("поиск по телефону возвращает «ничего»",
+      taxi_yandex.find_user_by_phone("+79110343481", "МФД") is None)
+check("список поездок пуст", taxi_yandex.list_rides(None, None, "МФД") == [])
 
 print("\n--- 5. Класс машины по категории сотрудника ---")
 from app.models.db import SessionLocal
@@ -239,6 +240,25 @@ for rid in created:
     if r is not None: db.delete(r)
 db.commit()
 print(f"(тестовые заявки удалены: {created})")
+
+print("\n--- 8. Ключ выбирается по юридическому лицу ---")
+from app.integrations.taxi_yandex import TAXI_ORGS, token_for
+
+settings.TAXI_TOKEN_MFD = "ключ-мфд"
+settings.TAXI_TOKEN_MFO = "ключ-мфо"
+settings.TAXI_CLIENT_ID_MFD = "каб-мфд"
+settings.TAXI_CLIENT_ID_MFO = ""
+
+check("кабинеты есть только у МФД и МФО", set(TAXI_ORGS) == {"МФД", "МФО"}, str(TAXI_ORGS))
+check("у МФД свой ключ", token_for("МФД") == ("ключ-мфд", "каб-мфд"), str(token_for("МФД")))
+check("у МФО свой ключ", token_for("МФО") == ("ключ-мфо", ""), str(token_for("МФО")))
+check("у GreenEmpire кабинета нет", token_for("GreenEmpire") is None)
+check("пустое юр. лицо — кабинета нет", token_for(None) is None and token_for("") is None)
+check("незнакомое юр. лицо — кабинета нет", token_for("ООО Ромашка") is None)
+
+settings.TAXI_TOKEN_MFO = ""
+check("кабинет без заполненного ключа считается неподключённым", token_for("МФО") is None)
+settings.TAXI_TOKEN_MFO = "ключ-мфо"
 
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)

@@ -46,6 +46,32 @@ TAXI_CLASSES = {
 }
 
 
+# Юр. лица, у которых есть кабинет корпоративного такси. Всё остальное (GreenEmpire,
+# пустое значение, незнакомая строка) — такси недоступно.
+TAXI_ORGS = ("МФД", "МФО")
+
+_TOKEN_SETTINGS = {
+    "МФД": ("TAXI_TOKEN_MFD", "TAXI_CLIENT_ID_MFD"),
+    "МФО": ("TAXI_TOKEN_MFO", "TAXI_CLIENT_ID_MFO"),
+}
+
+
+def token_for(org: str | None) -> tuple[str, str] | None:
+    """Ключ и идентификатор кабинета для юр. лица; None — такси ему недоступно.
+
+    Одна функция на весь портал: и правило «у кого есть кабинет», и выбор ключа. Иначе
+    список юр. лиц с такси разъедется по коду, и однажды заказ уйдёт не в тот кабинет.
+    Незаполненный ключ = кабинет ещё не подключили — это не ошибка, а «пока нельзя».
+    """
+    names = _TOKEN_SETTINGS.get((org or "").strip())
+    if names is None:
+        return None
+    token = getattr(settings, names[0], "") or ""
+    if not token:
+        return None
+    return token, (getattr(settings, names[1], "") or "")
+
+
 @dataclass
 class TaxiRide:
     """Одна поездка из ответа партнёра."""
@@ -80,21 +106,23 @@ def normalize_phone(raw: str | None) -> str | None:
     return "+" + digits
 
 
-def _call(method: str, path: str, *, body: dict | None = None,
+def _call(method: str, path: str, org: str | None, *, body: dict | None = None,
           params: str = "", idempotency: bool = False) -> dict:
-    """Запрос к Яндексу. В отличие от Демлинка ошибку НЕ глотаем: причину должен увидеть
-    человек в карточке заявки («не указан телефон», «номер занят»), иначе он останется
-    с молчаливой красной плашкой."""
+    """Запрос к кабинету нужного юр. лица. В отличие от Демлинка ошибку НЕ глотаем:
+    причину должен увидеть человек в карточке заявки («не указан телефон», «номер занят»),
+    иначе он останется с молчаливой красной плашкой."""
     if not settings.TAXI_ENABLED:
         raise TaxiError("Корпоративное такси выключено в настройках портала.")
-    if not settings.TAXI_TOKEN:
-        raise TaxiError("Не задан ключ доступа к кабинету Яндекс Такси.")
+    keys = token_for(org)
+    if keys is None:
+        raise TaxiError(f"У юр. лица «{org or 'не выбрано'}» нет кабинета корпоративного такси.")
+    token, client_id = keys
 
     url = f"{settings.TAXI_BASE_URL}{path}{params}"
-    headers = {"Authorization": f"Bearer {settings.TAXI_TOKEN}",
+    headers = {"Authorization": f"Bearer {token}",
                "Content-Type": "application/json"}
-    if settings.TAXI_CLIENT_ID:
-        headers["X-YaTaxi-Selected-Corp-Client-Id"] = settings.TAXI_CLIENT_ID
+    if client_id:
+        headers["X-YaTaxi-Selected-Corp-Client-Id"] = client_id
     if idempotency:
         # Повторно отправленный запрос не должен создавать вторую сущность — партнёр
         # различает их по этому заголовку.
@@ -124,32 +152,32 @@ def _call(method: str, path: str, *, body: dict | None = None,
         raise TaxiError(f"Не удалось связаться с Яндекс Такси: {exc}") from exc
 
 
-def find_user_by_phone(phone: str) -> str | None:
-    """Идентификатор сотрудника в кабинете по номеру телефона; None — если его там нет."""
+def find_user_by_phone(phone: str, org: str) -> str | None:
+    """Идентификатор сотрудника в кабинете юр. лица; None — если его там нет."""
     if not settings.TAXI_ENABLED:
         return None
     try:
-        answer = _call("POST", "/users/by_phone", body={"phone": phone})
+        answer = _call("POST", "/users/by_phone", org, body={"phone": phone})
     except TaxiError:
         return None      # нет так нет: вызывающий заведёт сотрудника
     return answer.get("id")
 
 
-def list_users() -> list[dict]:
+def list_users(org: str) -> list[dict]:
     """Весь список сотрудников кабинета (постранично). Нужен служебному check_taxi.py."""
     if not settings.TAXI_ENABLED:
         return []
     users, cursor = [], None
     while True:
         params = f"?limit=100{'&cursor=' + cursor if cursor else ''}"
-        answer = _call("GET", "/users", params=params)
+        answer = _call("GET", "/users", org, params=params)
         users.extend(answer.get("items") or [])
         cursor = answer.get("cursor")
         if not cursor:
             return users
 
 
-def create_limit(title: str, classes: list[str], start: date, end: date) -> str:
+def create_limit(title: str, classes: list[str], start: date, end: date, org: str) -> str:
     """Лимит на одну командировку: какие классы машин и на какие даты."""
     body = {
         "title": title,
@@ -161,21 +189,21 @@ def create_limit(title: str, classes: list[str], start: date, end: date) -> str:
             "end_date": f"{end.isoformat()}T23:59:59",
         }],
     }
-    answer = _call("POST", "/limit", body=body, idempotency=True)
+    answer = _call("POST", "/limit", org, body=body, idempotency=True)
     limit_id = answer.get("id")
     if not limit_id:
         raise TaxiError("Яндекс Такси не вернул идентификатор лимита.")
     return limit_id
 
 
-def create_user(fullname: str, phone: str, email: str | None, limit_id: str) -> str:
+def create_user(fullname: str, phone: str, email: str | None, limit_id: str, org: str) -> str:
     """Завести сотрудника в кабинете. Телефон занят → отдаём существующего."""
     body = {"fullname": fullname, "phone": phone, "is_active": True,
             "limits": [{"limit_id": limit_id, "service": "taxi"}]}
     if email:
         body["email"] = email
     try:
-        answer = _call("POST", "/users", body=body, idempotency=True)
+        answer = _call("POST", "/users", org, body=body, idempotency=True)
     except TaxiConflict as exc:
         if exc.existing_user_id:
             return exc.existing_user_id
@@ -186,9 +214,9 @@ def create_user(fullname: str, phone: str, email: str | None, limit_id: str) -> 
     return user_id
 
 
-def attach_limit(user_id: str, limit_id: str) -> None:
+def attach_limit(user_id: str, limit_id: str, org: str) -> None:
     """Привязать лимит к уже существующему сотруднику."""
-    _call("PATCH", "/users", params=f"?user_id={user_id}",
+    _call("PATCH", "/users", org, params=f"?user_id={user_id}",
           body={"is_active": True, "limits": [{"limit_id": limit_id, "service": "taxi"}]})
 
 
@@ -221,14 +249,14 @@ def parse_rides(answer: dict) -> list[TaxiRide]:
     return rides
 
 
-def list_rides(since: datetime | None, till: datetime | None) -> list[TaxiRide]:
-    """Поездки компании за период. Партнёр не умеет фильтровать по сотруднику —
+def list_rides(since: datetime | None, till: datetime | None, org: str) -> list[TaxiRide]:
+    """Поездки кабинета юр. лица за период. Партнёр не умеет фильтровать по сотруднику —
     раскладываем по заявкам на своей стороне (см. services/taxi_rides.py)."""
-    if not settings.TAXI_ENABLED:
+    if not settings.TAXI_ENABLED or token_for(org) is None:
         return []
     params = "?limit=100"
     if since:
         params += f"&since_datetime={since.isoformat()}"
     if till:
         params += f"&till_datetime={till.isoformat()}"
-    return parse_rides(_call("GET", "/orders/list", params=params))
+    return parse_rides(_call("GET", "/orders/list", org, params=params))
