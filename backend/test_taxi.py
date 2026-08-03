@@ -247,6 +247,17 @@ check("кнопка «Подключить» по GreenEmpire отказывае
 # Старое значение «ИП Бордей» по-прежнему принимается
 r12 = _make(payer="ИП Бордей", taxi=False)
 check("старое «ИП Бордей» в заявке принимается", r12.payer == "ИП Бордей", str(r12.payer))
+
+# Незаполненный ключ — это НЕ «такси недоступно»: заявку создать можно, а при подключении
+# человек видит, что дело в ненастроенном кабинете, и знает, что надо ждать.
+settings.TAXI_TOKEN_MFO = ""
+r13 = _make(payer="МФО", taxi=True)
+check("заявка МФО создаётся, даже если ключ ещё не задан", r13.id is not None)
+connect_taxi(db, r13, hr); db.commit()
+check("незаданный ключ объясняется отдельно от «нет кабинета»",
+      r13.taxi_status == "ошибка" and "ещё не подключён" in (r13.taxi_error or ""),
+      f"{r13.taxi_status} / {r13.taxi_error}")
+settings.TAXI_TOKEN_MFO = "ключ-мфо"
 db.query(User).filter(User.email == "tmp.antipov@medfarmu.ru").delete(synchronize_session=False)
 db.commit()
 

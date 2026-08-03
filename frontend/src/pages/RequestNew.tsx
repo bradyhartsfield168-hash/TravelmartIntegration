@@ -11,6 +11,11 @@ import { api, errorText, type LimitResult, type LimitLine } from '../api'
 import { OVERALL_TAG, LINE_TAG, lineColor } from '../limits-ui'
 import { PROVIDER } from '../provider'
 
+// Юр. лица, у которых есть кабинет корпоративного такси. Список повторяет серверный
+// (integrations/taxi_yandex.py::TAXI_ORGS) — он здесь только чтобы гасить переключатель;
+// настоящую проверку делает сервер.
+const TAXI_ORGS = ['МФД', 'МФО']
+
 interface FormValues {
   external_id?: string
   employee_name: string
@@ -27,6 +32,7 @@ interface FormValues {
   transport_class?: string
   transport_cost?: number
   accommodation_cost?: number
+  taxi_wanted?: boolean
 }
 
 // Цели поездки (ТЗ v2.5): выбирает сотрудник при создании, значение идёт в Excel-отчёты
@@ -133,9 +139,18 @@ export default function RequestNew() {
             </Form.Item>
           </Col>
           <Col span={6}>
-            <Form.Item name="taxi_wanted" valuePropName="checked" label="Корпоративное такси"
-              tooltip="Портал откроет вам корпоративную оплату в приложении Яндекс Go на даты командировки. Машину закажете сами в приложении. Если сейчас откажетесь — сможете подключить позже в карточке заявки.">
-              <Switch checkedChildren="нужно" unCheckedChildren="не нужно" />
+            <Form.Item noStyle shouldUpdate={(a, b) => a.payer !== b.payer}>
+              {({ getFieldValue }) => {
+                const org = getFieldValue('payer')
+                const allowed = TAXI_ORGS.includes(org)
+                return (
+                  <Form.Item name="taxi_wanted" valuePropName="checked" label="Корпоративное такси"
+                    extra={org && !allowed ? `Для ${org} корпоративное такси не подключено` : undefined}
+                    tooltip="Портал откроет вам корпоративную оплату в приложении Яндекс Go на даты командировки. Машину закажете сами в приложении. Если сейчас откажетесь — сможете подключить позже в карточке заявки.">
+                    <Switch disabled={!allowed} checkedChildren="нужно" unCheckedChildren="не нужно" />
+                  </Form.Item>
+                )
+              }}
             </Form.Item>
           </Col>
           <Col span={6}>
@@ -202,10 +217,11 @@ export default function RequestNew() {
             </Form.Item>
           </Col>
           <Col span={8}>
-            <Form.Item name="payer" label="За счёт средств"
-              tooltip="Организация-плательщик — нужна бухгалтерии для закрывающих документов">
+            <Form.Item name="payer" label="Юридическое лицо"
+              tooltip="Организация-плательщик: нужна бухгалтерии для закрывающих документов и определяет кабинет корпоративного такси">
               <Select allowClear placeholder="Выберите"
-                options={[{ value: 'МФД' }, { value: 'МФО' }, { value: 'ИП Бордей' }]} />
+                onChange={(v) => { if (!TAXI_ORGS.includes(v)) form.setFieldsValue({ taxi_wanted: false }) }}
+                options={[{ value: 'МФД' }, { value: 'МФО' }, { value: 'GreenEmpire' }]} />
             </Form.Item>
           </Col>
           <Col span={8}>

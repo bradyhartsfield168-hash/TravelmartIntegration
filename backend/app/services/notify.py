@@ -125,7 +125,7 @@ def render_request_email(db: Session, req, intro: str,
         ("Куда", f"{req.destination_country}, {req.destination_city}"),
         ("Даты", f"{req.date_start:%d.%m.%Y} — {req.date_end:%d.%m.%Y}"),
         ("Маршрут и услуги", req.route_info or "—"),
-        ("За счёт средств (плательщик)", req.payer or "—"),
+        ("Юридическое лицо", req.payer or "—"),
     ]
     if req.purpose:
         info_rows.append(("Цель поездки", req.purpose))

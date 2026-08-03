@@ -363,7 +363,7 @@ export default function RequestDetailPage() {
                 {req.accommodation_cost ? `${req.accommodation_cost.toLocaleString('ru-RU')} ₽/сутки` : '—'}
               </Descriptions.Item>
               <Descriptions.Item label="Бюджет">{req.budget ?? '—'}</Descriptions.Item>
-              <Descriptions.Item label="За счёт средств">{req.payer ?? '—'}</Descriptions.Item>
+              <Descriptions.Item label="Юридическое лицо">{req.payer ?? '—'}</Descriptions.Item>
               <Descriptions.Item label="Руководитель отдела (согласует)" span={2}>
                 {req.dept_head_name ?? 'не определён — заявку согласует сразу генеральный директор'}
               </Descriptions.Item>

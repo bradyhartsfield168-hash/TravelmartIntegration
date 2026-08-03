@@ -209,11 +209,15 @@ def create_request(data: RequestCreateIn, db: Session = Depends(get_db),
                             "Обнаружено превышение лимитов — укажите обязательный комментарий "
                             "(поле «Комментарий к превышению»), чтобы отправить заявку на согласование.")
 
-    # Такси оплачивается с кабинета юр. лица. Нет кабинета — просьба невыполнима, и сказать
-    # об этом надо СРАЗУ, а не после согласования, когда сотрудник уже ждёт машину.
+    # Такси оплачивается с кабинета юр. лица. У GreenEmpire кабинета нет — просьба
+    # невыполнима, и сказать об этом надо СРАЗУ, а не после согласования, когда сотрудник
+    # уже ждёт машину.
+    # ⚠️ Сверяем список юр. лиц, а НЕ наличие ключа: незаполненный ключ — состояние
+    # временное («ещё не подключили»), и из-за него нельзя запрещать создание заявки.
+    # Про отсутствующий ключ человек узнает при подключении, отдельным понятным текстом.
     if data.taxi_wanted:
-        from app.integrations.taxi_yandex import token_for
-        if token_for(data.payer) is None:
+        from app.integrations.taxi_yandex import TAXI_ORGS
+        if (data.payer or "") not in TAXI_ORGS:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY,
                 f"Для юр. лица «{data.payer}» корпоративное такси не подключено."
@@ -474,8 +478,8 @@ def connect_taxi_endpoint(request_id: int, data: TaxiConnectIn | None = None,
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             "Командировка уже закончилась — подключать такси не к чему.")
 
-    from app.integrations.taxi_yandex import token_for
-    if token_for(req.payer) is None:
+    from app.integrations.taxi_yandex import TAXI_ORGS
+    if (req.payer or "") not in TAXI_ORGS:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             f"Для юр. лица «{req.payer}» корпоративное такси не подключено."

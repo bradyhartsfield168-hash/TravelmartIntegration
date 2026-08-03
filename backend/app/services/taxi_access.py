@@ -38,12 +38,23 @@ def connect_taxi(db: Session, req: Request, actor=None) -> dict:
     # Юр. лицо решает, из какого кабинета открывать оплату. Нет кабинета — нет такси.
     # Проверяем ЗДЕСЬ, а не только при создании заявки: юр. лицо могли поменять после
     # согласования, и тогда мы обратились бы не в тот кабинет.
+    # Два разных случая, и путать их нельзя: у GreenEmpire кабинета нет и не будет,
+    # а у МФД/МФО кабинет есть — просто ключ ещё не вписан в настройки. Человек должен
+    # понимать, ждать ему или это отказ навсегда.
     org = (req.payer or "").strip()
+    if not org:
+        req.taxi_status, req.taxi_error = STATUS_ERROR, (
+            "В заявке не выбрано юридическое лицо — неизвестно, из какого кабинета "
+            "открывать корпоративную оплату.")
+        return {"status": STATUS_ERROR, "error": req.taxi_error}
+    if org not in taxi.TAXI_ORGS:
+        req.taxi_status, req.taxi_error = STATUS_ERROR, (
+            f"У юр. лица «{org}» нет кабинета корпоративного такси.")
+        return {"status": STATUS_ERROR, "error": req.taxi_error}
     if taxi.token_for(org) is None:
         req.taxi_status, req.taxi_error = STATUS_ERROR, (
-            f"У юр. лица «{org}» нет кабинета корпоративного такси." if org
-            else "В заявке не выбрано юридическое лицо — неизвестно, из какого кабинета "
-                 "открывать корпоративную оплату.")
+            f"Кабинет корпоративного такси для «{org}» ещё не подключён — "
+            "не задан ключ доступа. Обратитесь к администратору портала.")
         return {"status": STATUS_ERROR, "error": req.taxi_error}
 
     phone = taxi.normalize_phone(req.employee_phone)
