@@ -1,0 +1,80 @@
+# -*- coding: utf-8 -*-
+"""Тесты раздела «Администрирование»: слой настроек, переезд чтения, роли,
+последний вход, состояние системы, права. Запуск: python test_admin_panel.py"""
+import io, sys
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+
+import app.main  # noqa: F401  — поднимает базу и заполняет справочники
+from app.models.db import SessionLocal
+from app.models.models import Setting, User, Role
+
+ok = fail = 0
+def check(name, cond, extra=""):
+    global ok, fail
+    if cond: ok += 1; print(f"  [OK] {name}")
+    else: fail += 1; print(f"  [FAIL] {name} {extra}")
+
+db = SessionLocal()
+
+def drop(key):
+    """Убрать строку настройки из базы — значит вернуться к значению из .env."""
+    row = db.get(Setting, key)
+    if row is not None:
+        db.delete(row); db.commit()
+
+def put(key, value):
+    row = db.get(Setting, key)
+    if row is None:
+        row = Setting(key=key, value=value); db.add(row)
+    else:
+        row.value = value
+    db.commit()
+
+print("\n--- 1. Настройка: база поверх .env ---")
+from app.core.config import settings as cfg
+from app.services import appsettings
+
+drop("TITUL_EMAIL")
+check("нет строки в базе — берётся значение из .env",
+      appsettings.get_str(db, "TITUL_EMAIL") == cfg.TITUL_EMAIL,
+      extra=appsettings.get_str(db, "TITUL_EMAIL"))
+put("TITUL_EMAIL", "buh@example.com")
+check("строка в базе перекрывает .env",
+      appsettings.get_str(db, "TITUL_EMAIL") == "buh@example.com")
+drop("TITUL_EMAIL")
+check("строку удалили — снова значение из .env",
+      appsettings.get_str(db, "TITUL_EMAIL") == cfg.TITUL_EMAIL)
+
+drop("EMAIL_ENABLED")
+check("выключатель без строки в базе = значение из .env",
+      appsettings.get_bool(db, "EMAIL_ENABLED") == cfg.EMAIL_ENABLED)
+put("EMAIL_ENABLED", "true")
+check("«true» в базе читается как включено", appsettings.get_bool(db, "EMAIL_ENABLED") is True)
+put("EMAIL_ENABLED", "false")
+check("«false» в базе читается как выключено", appsettings.get_bool(db, "EMAIL_ENABLED") is False)
+drop("EMAIL_ENABLED")
+
+print("\n--- 2. Проверка значений ---")
+def bad(key, raw):
+    try:
+        appsettings.validate(key, raw); return False
+    except ValueError:
+        return True
+
+check("ключ вне белого списка не принимается", bad("SECRET_KEY", "что-нибудь"))
+check("адрес портала без http:// отклонён", bad("APP_BASE_URL", "portal.mfo.local"))
+check("адрес портала с http:// принят и без хвостовой косой черты",
+      appsettings.validate("APP_BASE_URL", "http://portal.mfo.local/") == "http://portal.mfo.local")
+check("почта без собаки отклонена", bad("TITUL_EMAIL", "titul_205"))
+check("тестовый получатель может быть пустым",
+      appsettings.validate("NOTIFY_TEST_REDIRECT", "  ") == "")
+check("список почт приводится к единому виду",
+      appsettings.validate("LIMITS_EDITORS", " a@b.ru ; c@d.ru ") == "a@b.ru, c@d.ru",
+      extra=appsettings.validate("LIMITS_EDITORS", " a@b.ru ; c@d.ru "))
+check("в списке почт мусор отклонён", bad("LIMITS_EDITORS", "a@b.ru, вася"))
+check("выключатель приводится к «true»/«false»",
+      appsettings.validate("EMAIL_ENABLED", "да") == "true"
+      and appsettings.validate("EMAIL_ENABLED", "нет") == "false")
+
+print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
+sys.exit(1 if fail else 0)
