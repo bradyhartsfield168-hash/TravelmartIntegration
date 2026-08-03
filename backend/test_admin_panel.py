@@ -138,6 +138,10 @@ from app.schemas.schemas import RoleIn
 from app.models.models import AuditLog
 
 admin_user = db.query(User).filter(User.role == Role.ADMIN).first()
+admin_count = db.query(User).filter(User.role == Role.ADMIN).count()
+check("в базе ровно один администратор — иначе проверка «последний администратор» ничего не докажет "
+      "(и её нельзя запускать, второй администратор снимет реального)",
+      admin_count == 1, extra=str(admin_count))
 
 def fails(fn, code):
     try:
@@ -156,25 +160,47 @@ check("список допустимых ролей отдан вместе с �
 check("не администратору список не отдаётся",
       fails(lambda: list_users(db, hr_user), 403))
 
-before = db.query(AuditLog).count()
-change_role(row["id"], RoleIn(role=Role.OFFICE_MANAGER), db, admin_user); db.commit()
-check("роль сменилась", db.get(User, row["id"]).role == Role.OFFICE_MANAGER)
-entry = db.query(AuditLog).order_by(AuditLog.id.desc()).first()
-check("в журнале видно прежнюю и новую роль",
-      "HR-отдел" in (entry.details or "") and "Офис-менеджер" in (entry.details or ""),
-      extra=entry.details)
-change_role(row["id"], RoleIn(role=Role.HR), db, admin_user); db.commit()
+# Роли обеих задетых учёток (hr@ и администратора) ниже временно меняются —
+# запоминаем исходные значения и гарантированно возвращаем их в finally,
+# даже если посреди блока что-то упадёт (иначе другие тесты вроде
+# test_ticketing.py молча сломаются на «неправильной» роли hr@).
+hr_row_id = row["id"]
+hr_row_original_role = row["role"]
+admin_original_role = admin_user.role
 
-after = db.query(AuditLog).count()
-change_role(row["id"], RoleIn(role=Role.HR), db, admin_user); db.commit()
-check("роль не изменилась — журнал не засоряется", db.query(AuditLog).count() == after)
+try:
+    before = db.query(AuditLog).count()
+    change_role(row["id"], RoleIn(role=Role.OFFICE_MANAGER), db, admin_user); db.commit()
+    check("роль сменилась", db.get(User, row["id"]).role == Role.OFFICE_MANAGER)
+    entry = db.query(AuditLog).order_by(AuditLog.id.desc()).first()
+    check("в журнале видно прежнюю и новую роль",
+          "HR-отдел" in (entry.details or "") and "Офис-менеджер" in (entry.details or ""),
+          extra=entry.details)
+    change_role(row["id"], RoleIn(role=Role.HR), db, admin_user); db.commit()
 
-check("неизвестная роль отклонена",
-      fails(lambda: change_role(row["id"], RoleIn(role="начальник"), db, admin_user), 422))
-check("не администратор роль не меняет",
-      fails(lambda: change_role(row["id"], RoleIn(role=Role.ADMIN), db, hr_user), 403))
-check("последний администратор не может разжаловать сам себя",
-      fails(lambda: change_role(admin_user.id, RoleIn(role=Role.EMPLOYEE), db, admin_user), 422))
+    after = db.query(AuditLog).count()
+    change_role(row["id"], RoleIn(role=Role.HR), db, admin_user); db.commit()
+    check("роль не изменилась — журнал не засоряется", db.query(AuditLog).count() == after)
+
+    check("неизвестная роль отклонена",
+          fails(lambda: change_role(row["id"], RoleIn(role="начальник"), db, admin_user), 422))
+    check("не администратор роль не меняет",
+          fails(lambda: change_role(row["id"], RoleIn(role=Role.ADMIN), db, hr_user), 403))
+
+    if admin_count == 1:
+        check("последний администратор не может разжаловать сам себя",
+              fails(lambda: change_role(admin_user.id, RoleIn(role=Role.EMPLOYEE), db, admin_user), 422))
+    else:
+        print("  [SKIP] «последний администратор не может разжаловать сам себя» — "
+              "в базе не один администратор, запускать проверку небезопасно")
+finally:
+    u = db.get(User, hr_row_id)
+    if u is not None:
+        u.role = hr_row_original_role
+    a = db.get(User, admin_user.id)
+    if a is not None:
+        a.role = admin_original_role
+    db.commit()
 
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)
