@@ -87,5 +87,45 @@ per_bad = db.get(Setting, PER_DIEM_KEY); per_bad.value = "семьсот"; db.co
 check("испорченное значение не роняет портал, берётся запас 700", per_diem(db) == 700)
 per_bad.value = "700"; db.commit()
 
+print("\n--- 5. Суточные попадают в «Титул» из базы ---")
+import openpyxl
+from datetime import date, timedelta
+from app.models.models import Request, User, Role
+from app.schemas.schemas import RequestCreateIn
+from app.api.requests import create_request
+from app.services.excel_service import store_titul
+from app.services.pdf_service import TripDates
+
+director = db.query(User).filter(User.email == "nikolay.bordey@medfarmu.ru").first()
+d1 = date.today() + timedelta(days=9); d2 = d1 + timedelta(days=2)
+out = create_request(RequestCreateIn(
+    employee_name="Виноградов Алексей Евгеньевич", payer="МФД",
+    destination_city="Казань", date_start=d1, date_end=d2,
+    purpose="Решение рабочих вопросов", trip_composition="только билеты",
+    transport_type="ж/д", transport_class="купе", transport_cost=5000), db, director)
+req = db.get(Request, out["id"])
+trip = TripDates(date_departure=d1, date_arrival=d2, destination_city="Казань",
+                 passenger="Виноградов Алексей Евгеньевич", outbound_is_first=True)
+# days — вычисляемое свойство TripDates, в конструктор не передаётся
+
+per = db.get(Setting, PER_DIEM_KEY); per.value = "750"; db.commit()
+path = store_titul(db, req, trip, "МФД", "Решение рабочих вопросов"); db.commit()
+value = openpyxl.load_workbook(path)["МФД"]["F4"].value
+check("в «Титуле» суточные из базы (750)", value == 750, extra=str(value))
+per.value = "700"; db.commit()
+path = store_titul(db, req, trip, "МФД", "Решение рабочих вопросов"); db.commit()
+value = openpyxl.load_workbook(path)["МФД"]["F4"].value
+check("вернули 700 — в «Титуле» 700", value == 700, extra=str(value))
+
+# уборка: файлы заявки и её записи, иначе SQLite выдаст этот номер новой заявке,
+# и «Титул» от теста прицепится к чужой заявке (так уже ловили в test_visibility)
+from app.models.models import FileRecord, Decision, AuditLog, Notification
+from pathlib import Path as _P
+for rec in db.query(FileRecord).filter(FileRecord.request_id == req.id).all():
+    _P(rec.path).unlink(missing_ok=True); db.delete(rec)
+for model in (Decision, AuditLog, Notification):
+    db.query(model).filter(model.request_id == req.id).delete()
+db.delete(req); db.commit()
+
 print(f"\nИТОГО: OK: {ok}, FAIL: {fail}")
 sys.exit(1 if fail else 0)

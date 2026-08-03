@@ -4,7 +4,8 @@
 одинаковый для МФД и МФО, отличие только в шапке (E2 = «МФД» или «МФО»).
 
 Правила (CLAUDE.md, раздел 6.5):
-- суточные: 700 ₽ по РФ (заграница отложена до образца билета);
+- суточные: берутся из справочника лимитов («Справочник → Лимиты», по умолчанию 700 ₽
+  по РФ); заграница отложена до образца билета;
 - количество суток = дата прибытия − дата выбытия + 1;
 - отметка об оплате = суточные × суток (в шаблоне это формула — оставляем её).
 
@@ -32,7 +33,6 @@ STORAGE_DIR = BACKEND_DIR / "storage"
 TEMPLATE_TITUL = TEMPLATES_DIR / "Титул (новый единый).xlsx"
 TITUL_SHEET = "МФД"   # берём этот лист как эталон нового формата для ОБОИХ типов
 
-DAILY_ALLOWANCE_RF = 700  # суточные по РФ; заграница (2500) отложена до образца билета
 DATE_FORMAT = "DD.MM.YYYY"
 MONEY_FORMAT = "#,##0.00"
 
@@ -55,7 +55,7 @@ def _set_date(ws, coord: str, value: date):
 
 
 def generate_reports(req, trip: TripDates, trip_type: str, purpose: str,
-                     out_dir: Path) -> list[tuple[str, Path]]:
+                     out_dir: Path, allowance: int) -> list[tuple[str, Path]]:
     """Заполняет шаблон «Титула» и сохраняет готовый файл.
 
     ТЗ v4.0: единый «Титул» нового формата для обоих типов (МФД/МФО), UCMS не формируется.
@@ -83,7 +83,7 @@ def generate_reports(req, trip: TripDates, trip_type: str, purpose: str,
     _set_date(ws, f"C{row}", trip.date_departure)
     _set_date(ws, f"D{row}", trip.date_arrival)
     ws[f"E{row}"] = trip.days
-    ws[f"F{row}"] = DAILY_ALLOWANCE_RF
+    ws[f"F{row}"] = allowance
     ws[f"F{row}"].number_format = MONEY_FORMAT
     # отметка об оплате = суточные × суток (формула, как в шаблоне)
     ws[f"G{row}"] = f"=F{row}*E{row}"
@@ -102,12 +102,17 @@ def store_titul(db, req, trip, trip_type: str, purpose: str) -> Path:
     from sqlalchemy import select
     from app.models.models import FileRecord
     out_dir = STORAGE_DIR / "requests" / str(req.id)
-    generated = generate_reports(req, trip, trip_type, purpose, out_dir)
+    from app.services.limits import per_diem
+    generated = generate_reports(req, trip, trip_type, purpose, out_dir, per_diem(db))
     titul_path = generated[0][1]
     for rec in db.scalars(select(FileRecord).where(
             FileRecord.request_id == req.id,
             FileRecord.file_type == FileRecord.EXCEL_TITUL)).all():
-        Path(rec.path).unlink(missing_ok=True)
+        # Имя файла зависит только от номера заявки, поэтому повторное формирование
+        # «Титула» пишет ПО ТОМУ ЖЕ пути. Удалять его нельзя — снесли бы файл,
+        # который только что создали, и запись повисла бы на пустом месте.
+        if Path(rec.path) != titul_path:
+            Path(rec.path).unlink(missing_ok=True)
         db.delete(rec)
     db.add(FileRecord(request_id=req.id, file_type=FileRecord.EXCEL_TITUL,
                       path=str(titul_path), original_name=titul_path.name))
