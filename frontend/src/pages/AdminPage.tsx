@@ -8,6 +8,7 @@ import { useSearchParams } from 'react-router-dom'
 import JournalTab from './JournalTab'
 import AdminUsersTab from './AdminUsersTab'
 import AdminSettingsTab from './AdminSettingsTab'
+import AdminHealthTab from './AdminHealthTab'
 
 const TABS = ['health', 'users', 'settings', 'audit', 'mails']
 
@@ -25,7 +26,7 @@ export default function AdminPage() {
         <Tabs activeKey={tab} destroyInactiveTabPane
           onChange={(key) => setParams(key === 'health' ? {} : { tab: key })}
           items={[
-            { key: 'health', label: 'Состояние', children: <div /> },
+            { key: 'health', label: 'Состояние', children: <AdminHealthTab /> },
             { key: 'users', label: 'Люди', children: <AdminUsersTab /> },
             { key: 'settings', label: 'Настройки', children: <AdminSettingsTab /> },
             { key: 'audit', label: 'Действия', children: <JournalTab kind="audit" /> },
