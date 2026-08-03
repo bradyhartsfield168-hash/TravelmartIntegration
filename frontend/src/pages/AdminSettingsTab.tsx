@@ -30,8 +30,6 @@ interface View {
   readonly: ReadonlyFlag[]
 }
 
-const TRUE_WORDS = ['1', 'true', 'yes', 'on', 'да', 'вкл']
-
 export default function AdminSettingsTab() {
   const { message } = AntdApp.useApp()
   const [view, setView] = useState<View | null>(null)
@@ -77,7 +75,7 @@ export default function AdminSettingsTab() {
 
   const editor = (f: Field) =>
     f.kind === 'bool' ? (
-      <Switch checked={TRUE_WORDS.includes((draft[f.key] ?? '').toLowerCase())}
+      <Switch checked={draft[f.key] === 'true'}
         onChange={(on) => setDraft({ ...draft, [f.key]: on ? 'true' : 'false' })} />
     ) : (
       <Input style={{ maxWidth: 420 }} value={draft[f.key] ?? ''}
