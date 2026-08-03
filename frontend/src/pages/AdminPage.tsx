@@ -7,6 +7,7 @@ import { Card, Tabs, Typography } from 'antd'
 import { useSearchParams } from 'react-router-dom'
 import JournalTab from './JournalTab'
 import AdminUsersTab from './AdminUsersTab'
+import AdminSettingsTab from './AdminSettingsTab'
 
 const TABS = ['health', 'users', 'settings', 'audit', 'mails']
 
@@ -26,7 +27,7 @@ export default function AdminPage() {
           items={[
             { key: 'health', label: 'Состояние', children: <div /> },
             { key: 'users', label: 'Люди', children: <AdminUsersTab /> },
-            { key: 'settings', label: 'Настройки', children: <div /> },
+            { key: 'settings', label: 'Настройки', children: <AdminSettingsTab /> },
             { key: 'audit', label: 'Действия', children: <JournalTab kind="audit" /> },
             { key: 'mails', label: 'Письма', children: <JournalTab kind="mails" /> },
           ]} />
