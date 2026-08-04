@@ -46,7 +46,7 @@ with engine.connect() as _conn:
         "limit_result JSON",
         "booking_fact JSON", "fact_over_limit_comment TEXT",
         # Корпоративное такси (03.08.2026)
-        "taxi_wanted BOOLEAN DEFAULT 0", "taxi_user_id VARCHAR(64)",
+        "taxi_wanted BOOLEAN DEFAULT 0", "taxi_user_id VARCHAR(64)", "taxi_org VARCHAR(20)",
         "taxi_limit_id VARCHAR(64)", "taxi_status VARCHAR(30) DEFAULT 'не требуется'",
         "taxi_error TEXT", "taxi_orders JSON",
     ):
